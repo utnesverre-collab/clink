@@ -5,3 +5,4 @@ dist
 web/dist
 .env
 handoff
+.DS_Store

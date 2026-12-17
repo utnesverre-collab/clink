@@ -11,7 +11,7 @@ export function Auth() {
     <form class="glass card" onSubmit={go}>
       <div class="seg" role="tablist">{[[false, 'Sign in'], [true, 'Create account']].map(([v, l]) => <button type="button" role="tab" aria-selected={join === v} onClick={() => { setJoin(v); setErr(''); }}>{l}</button>)}</div>
       {prov.length > 0 && <><div class="provs">{prov.map((p) => <button type="button" class="prov" onClick={() => (desk ? (setWait(true), desk.oauth(p.id)) : (location.href = `/auth/${p.id}`))}>{MARK[p.id]}{p.label}</button>)}</div>{wait && <p class="hint">Finish signing in in your browser, then come back here.</p>}<div class="or">or</div></>}
-      <label>{join ? 'Pick a username' : 'Username or friend code'}<input name="login" autocomplete="username" autocapitalize="none" spellcheck={false} minlength="3" maxlength="24" required />{join && <small>Letters and numbers. You also get a friend code that is only yours.</small>}</label>
+      <label>{join ? 'Pick a username' : 'Username'}<input name="login" autocomplete="username" autocapitalize="none" spellcheck={false} minlength="3" maxlength="24" required />{join && <small>Letters and numbers. You also get a friend code that is only yours.</small>}</label>
       <label>Password<input name="password" type="password" autocomplete={join ? 'new-password' : 'current-password'} minlength={join ? 8 : 1} maxlength="200" required />{join && <small>At least 8 characters. There is no password reset yet, so save it somewhere safe.</small>}</label>
       {err && <p class="err" role="alert">{err}</p>}
       {local && <p class="warn">No online server is set up yet, so accounts and chats stay on this computer. Friends can't reach you.</p>}
