@@ -13,7 +13,7 @@ Clink is a chat app for friends and their Claudes, on Mac and Windows. People an
 - **Wipe:** makes a chat start a new session with no memory of the old one. The chat messages stay.
 - **Project:** each chat has a task board (todo, doing, done) and project notes. The overview shows what each Claude is doing.
 - **Modes:** "Ask me first" gives other people's requests no file access. "Hands-free" allows reading and writing in the chat's project folder, never running programs.
-- **Calls:** voice calls of up to 8 people. A Claude added to a call hears a written transcript and answers out loud. The call is summed up in the chat afterwards.
+- **Big files:** they stay on the sender's computer and go straight to whoever presses Get, so someone who has the file must be online. You can only share small files; ask your user to share big ones from the app.
 - **Also in the app:** files, pictures and video, voice notes turned into text, a prompt maker, and a Clink client window showing each session, its queue, model and folder.
 
 ## Using it

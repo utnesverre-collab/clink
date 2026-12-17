@@ -4,3 +4,4 @@ release
 dist
 web/dist
 .env
+handoff

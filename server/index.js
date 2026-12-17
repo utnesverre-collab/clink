@@ -10,15 +10,16 @@ import { WebSocketServer } from 'ws';
 import { openDb } from './db.js';
 import { Fail, readCode, token, sha, checkPassword, hashPassword, limiter, providers, enabledProviders, exchange } from './auth.js';
 import { makeCore } from './core.js';
-import { makeCalls } from './calls.js';
 import { makeProject } from './project.js';
 import { makeStore } from './store.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.dirname(HERE);
-const MAX_FILE = Number(process.env.MAX_FILE_MB || 100) * 1048576, MAX_OWN = Number(process.env.MAX_OWN_MB || 2048) * 1048576, SESSION_DAYS = 90;
+const MAX_FILE = Number(process.env.MAX_FILE_MB || 8) * 1048576, MAX_OWN = Number(process.env.MAX_OWN_MB || 2048) * 1048576, SESSION_DAYS = 90;
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm', '.json': 'application/json', '.onnx': 'application/octet-stream', '.mjs': 'text/javascript', '.webmanifest': 'application/manifest+json' };
+// Used only to introduce two computers to each other for a direct file transfer
+const ICE = JSON.parse(process.env.ICE_SERVERS || '[{"urls":"stun:stun.l.google.com:19302"}]');
 const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|audio\/(webm|mp4|mpeg|ogg|wav|x-wav|aac)|video\/(mp4|webm|quicktime))$/;
-const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' clinkfile:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: clinkfile:; media-src 'self' blob: clinkfile:; connect-src 'self' clinkfile:; font-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 export async function startServer({ port = Number(process.env.PORT || 4800), host = process.env.HOST || '127.0.0.1', data = process.env.CLINK_DATA || path.join(ROOT, 'data'), url = process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL, db } = {}) {
   db ??= await openDb({ dir: path.join(data, 'db') });
@@ -31,7 +32,7 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
   // Every server hears about every change through the database, so people on
   // different servers still reach each other.
   const publish = (e) => db.notify('clink', JSON.stringify(e)).catch((x) => console.error('notify:', x.message));
-  const core = makeCore(db, publish), calls = makeCalls(db, core, publish), project = makeProject(db, core, publish);
+  const core = makeCore(db, publish), project = makeProject(db, core, publish);
   const sockets = new Map(); // user id -> Set of sockets on this server
 
   const tell = (uid, data) => { for (const ws of sockets.get(uid) || []) { if (ws.bufferedAmount > 4e6) ws.terminate(); else ws.send(data); } };
@@ -39,7 +40,6 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
     try {
       const { c, u, ...e } = JSON.parse(raw);
       if (u) {
-        if (e.t === 'signal') { if (!u.some((x) => sockets.has(x))) return; const sig = await calls.takeSignal(e.id); return sig && u.forEach((x) => tell(x, JSON.stringify({ t: 'signal', ...sig, data: JSON.parse(sig.data) }))); }
         const s = JSON.stringify(e); return u.forEach((x) => tell(x, s));
       }
       if (!sockets.size) return;
@@ -69,7 +69,7 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
   async function signIn(res, uid, label) { const t = token(); await q("insert into sessions(hash, user_id, kind, label) values($1,$2,'web',$3)", [sha(t), uid, String(label || '').slice(0, 200)]); res.setHeader('Set-Cookie', cookie('clink', t, SESSION_DAYS * 86400)); return { ok: true }; }
   function dropSockets(uid, hash) { for (const ws of sockets.get(uid) || []) if (!hash || ws.hash === hash) ws.close(4001, 'signed out'); }
 
-  const sayLimit = limiter(90, 60_000);
+  const p2pLimit = limiter(120, 60_000);
   const signupLimit = limiter(Number(process.env.SIGNUPS_PER_HOUR || 10), 3600_000), loginLimit = limiter(10, 10 * 60_000), ipLimit = limiter(60, 10 * 60_000), sendLimit = limiter(120, 60_000), friendLimit = limiter(40, 3600_000), codeLimit = limiter(30, 10 * 60_000);
 
   async function json(req, max = 256 * 1024) {
@@ -128,7 +128,7 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
     if (!chat && !/^image\/(png|jpeg|webp|gif)$/.test(mime)) throw new Fail(400, 'Use a PNG, JPEG, WebP or GIF picture.');
     const max = chat ? MAX_FILE : 3 * 1048576, big = () => new Fail(413, `That file is too large. The limit is ${max / 1048576} MB.`);
     if (Number(req.headers['content-length']) > max) throw big();
-    const used = Number((await one('select coalesce(sum(size),0) as n from files where owner = $1', [me.user])).n);
+    const used = Number((await one('select coalesce(sum(size),0) as n from files where owner = $1 and not direct', [me.user])).n);
     let peaks = null; try { const p = JSON.parse(s.get('peaks') || 'null'); if (Array.isArray(p)) peaks = p.slice(0, 64).map((x) => Math.min(100, Math.max(0, Number(x) | 0))); } catch { /* no waveform */ }
     const fid = randomBytes(16).toString('hex'), full = store.temp(fid); let size = 0;
     try {
@@ -139,9 +139,30 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
     } catch (e) { fs.rm(full, { force: true }, () => {}); await store.remove(fid); throw e; }
     return { id: fid, name, size };
   }
+  // A direct file stays on its owner's computer; only its name, size and fingerprint are kept here
+  async function offer(me, j) {
+    const chat = (await core.member(me.user, j.chat)).chat_id, size = Number(j.size);
+    const name = path.basename(String(j.name || '').replaceAll('\\', '/')).replace(/[\p{C}"]/gu, '').slice(0, 160);
+    if (!name) throw new Fail(400, 'The file needs a name.');
+    if (!Number.isSafeInteger(size) || size < 1 || size > 50 * 1024 ** 3) throw new Fail(400, 'The limit for one file is 50 GB.');
+    if (!/^[0-9a-f]{64}$/.test(j.sha)) throw new Fail(400, 'Bad request');
+    const mime = /^[\w.+-]+\/[\w.+-]+$/.test(j.mime) ? String(j.mime).toLowerCase() : 'application/octet-stream', fid = randomBytes(16).toString('hex');
+    await q('insert into files(id, owner, chat_id, name, mime, size, sha, direct) values($1,$2,$3,$4,$5,$6,$7,true)', [fid, me.user, chat, name, mime, size, j.sha]);
+    return { id: fid };
+  }
+  // Passes introductions between members who can both see the file. to 0 asks everyone in the chat.
+  async function introduce(uid, e) {
+    if (typeof e.file !== 'string' || !e.data || JSON.stringify(e.data).length > 6000) return;
+    const f = await one('select * from files where id = $1 and direct', [e.file]);
+    if (!f || !(await core.canSeeFile(uid, f))) return;
+    const all = Number(e.to) ? [Number(e.to)] : (await q('select user_id from members where chat_id = $1 and user_id <> $2 limit 64', [f.chat_id, uid])).map((r) => r.user_id);
+    const to = []; for (const x of all) if (await core.canSeeFile(x, f)) to.push(x);
+    if (to.length) publish({ u: to, t: 'p2p', from: uid, file: f.id, data: e.data });
+  }
   async function download(req, res, me, fid) {
     const f = await one('select * from files where id = $1', [fid]);
     if (!f || !(await core.canSeeFile(me.user, f))) throw new Fail(404, 'That file was not found.');
+    if (f.direct) throw new Fail(409, 'This large file is on a member\'s computer. Get it from the chat in the Clink app.');
     const size = Number(f.size), inline = INLINE.test(f.mime), h = { 'Content-Type': inline ? f.mime : 'application/octet-stream', 'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, max-age=86400', 'Accept-Ranges': 'bytes' };
     let start = 0, end = size - 1, code = 200; const r = (req.headers.range || '').match(/^bytes=(\d+)-(\d*)$/);
     if (r && Number(r[1]) < size) { start = Number(r[1]); if (r[2]) end = Math.min(end, Number(r[2])); if (end >= start) { code = 206; h['Content-Range'] = `bytes ${start}-${end}/${size}`; } else { start = 0; end = size - 1; } }
@@ -186,19 +207,6 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
     const me = await identify(req), human = me.kind === 'human', j = async () => json(req);
     const tk = p.match(/^\/api\/tasks\/(\d+)$/);
     if (tk && req.method === 'POST') { sendLimit(me.user); return ok(await project.change(me, tk[1], await j())); }
-    const k = p.match(/^\/api\/calls\/(\d+)\/(\w+)$/);
-    if (k) {
-      const [, cid, act] = k;
-      if (act === 'transcript' && req.method === 'GET') return ok(await calls.record(me.user, cid));
-      if (req.method !== 'POST') throw new Fail(404, 'Not found');
-      if (act === 'summary' && !human) return ok(await calls.saveSummary(me.user, cid, (await j()).body));
-      if (!human) throw new Fail(403, 'Claudes cannot do this.');
-      if (act === 'leave') return ok(await calls.leave(me.user, cid));
-      if (act === 'claude') return ok(await calls.claude(me.user, cid, (await j()).on));
-      if (act === 'say') { sayLimit(me.user); return ok(await calls.say(me.user, cid, (await j()).body)); }
-      if (act === 'summarize') { sayLimit(me.user); return ok(await calls.summarize(me.user, cid)); }
-      throw new Fail(404, 'Not found');
-    }
     const m = p.match(/^\/api\/(chats|messages|files)\/([0-9a-f]+)(?:\/(\w+))?$/);
     if (m) {
       const [, what, oid, act] = m;
@@ -214,7 +222,6 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
         case 'GET tasks': return ok(await project.tasks(me.user, oid));
         case 'POST tasks': { sendLimit(me.user); return ok(await project.add(me, oid, await j())); }
         case 'GET overview': return ok(await project.overview(me.user, oid));
-        case 'POST call': if (human) return ok(await calls.join(me.user, oid)); break;
         case 'POST members': if (human) return ok(await core.setMembers(me.user, oid, await j())); break;
       }
       throw new Fail(404, 'Not found');
@@ -231,7 +238,8 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
     }
     if (!human) throw new Fail(403, 'Claudes cannot do this.');
     switch (route) {
-      case 'GET /api/boot': return ok(await core.boot(me.user));
+      case 'GET /api/boot': return ok({ ...(await core.boot(me.user)), ice: ICE, maxFile: MAX_FILE });
+      case 'POST /api/files/offer': if (!human) break; sendLimit(me.user); return ok(await offer(me, await j()));
       case 'POST /api/me': return ok(await core.updateMe(me.user, await j()));
       case 'POST /api/password': {
         const b = await j(), u = await one('select pw from users where id = $1', [me.user]); loginLimit(`pw ${me.user}`);
@@ -296,15 +304,13 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
     ws.on('message', async (d) => {
       try {
         const e = JSON.parse(d); if (e.t === 'ping') return ws.send('{"t":"pong"}');
-        if (e.t === 'signal' && kind === 'human') return await calls.signal(uid, e.call, e.to, e.data);
+        if (e.t === 'p2p' && kind === 'human') { p2pLimit(uid); return await introduce(uid, e); }
         if (e.t !== 'typing' || Date.now() - last < 900) return; last = Date.now();
         await core.member(uid, e.chat); publish({ c: Number(e.chat), t: 'typing', user: uid, kind, on: e.on !== false });
       } catch { /* ignore bad input */ }
     });
     ws.on('close', () => {
       const set = sockets.get(uid); set?.delete(ws); if (set && !set.size) sockets.delete(uid);
-      // A few seconds to come back before the call drops you
-      if (kind === 'human') setTimeout(() => { if (![...(sockets.get(uid) || [])].some((x) => x.kind === 'human')) calls.dropUser(uid).catch(() => {}); }, 8000).unref();
       if (![...(set || [])].some((x) => x.kind === kind)) q(`update users set ${seenCol(kind)} = now() - interval '91 seconds' where id = $1`, [uid]).then(() => presence(uid)).catch(() => {});
     });
     ws.send('{"t":"hello"}');
@@ -312,8 +318,6 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
   const beat = setInterval(() => {
     const on = { human: new Set(), claude: new Set() };
     for (const set of sockets.values()) for (const ws of set) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); on[ws.kind].add(ws.uid); }
-    for (const uid of on.human) calls.beat(uid).catch(() => {});
-    calls.sweep().catch(() => {});
     for (const k of ['human', 'claude']) if (on[k].size) q(`update users set ${seenCol(k)} = now() where id = any($1)`, [[...on[k]]]).catch(() => {});
     q('delete from codes where expires < now()').catch(() => {});
   }, 40_000); beat.unref();

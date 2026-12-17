@@ -1,6 +1,7 @@
 const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, session, shell, systemPreferences } = require('electron');
 const fs = require('node:fs'), path = require('node:path'), { spawn } = require('node:child_process'), { randomBytes, createHash } = require('node:crypto'), { pathToFileURL } = require('node:url');
 const cc = require('./claude.cjs');
+const files = require('./files.cjs');
 
 const root = path.join(__dirname, '..');
 const pluginSource = app.isPackaged ? path.join(process.resourcesPath, 'plugin') : path.join(root, 'plugin');
@@ -52,6 +53,7 @@ const safeFolder = (f) => { if (!f) return false; const home = app.getPath('home
 function handlers() {
   const on = (name, fn) => ipcMain.handle(`clink:${name}`, (e, x) => { if (new URL(e.senderFrame.url).origin !== origin) throw new Error('Not allowed'); return fn(x); });
   on('status', status);
+  files(on);
   on('client', () => openClient(true));
   on('command', (c) => { if (['stop', 'wipe', 'model', 'state'].includes(c?.cmd)) command({ cmd: c.cmd, chat: Number(c.chat) || null, model: String(c.model || '') }); });
   on('session', openInApp);
@@ -140,7 +142,7 @@ function createWindow() {
   const out = (url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); };
   win.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith(`${origin}/api/files/`)) return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: { sandbox: true } } }; out(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (new URL(url).origin !== origin) { e.preventDefault(); out(url); } });
-  // Closing keeps Clink running, so calls ring and your Claude keeps answering.
+  // Closing keeps Clink running, so your Claude keeps answering and others can get your files.
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
   win.loadURL(origin).catch(() => win.loadURL(`data:text/html,<body style="font:17px system-ui;background:%230b1517;color:%23eee;display:grid;place-items:center;height:95vh">Can't reach Clink. Check your internet and reopen the app.`));
 }
@@ -153,6 +155,7 @@ else {
   app.on('before-quit', () => { quitting = true; stopRunner(); server?.close(); });
   app.on('activate', () => win?.show());
   app.whenReady().then(async () => {
+    files.serve(path.join(root, 'web', 'dist'));
     origin = await findServer();
     const allowed = ['media', 'notifications', 'clipboard-sanitized-write'];
     session.defaultSession.setPermissionRequestHandler(async (wc, permission, done, details) => {

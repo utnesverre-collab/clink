@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 
 export const desk = window.clink || null; // only inside the desktop app
-export const S = { ready: false, me: null, friends: [], chats: [], msgs: {}, more: {}, typing: {}, open: null, online: true, sheet: null, toast: null, desk: null, reply: null, edit: null, backstage: false, call: null, ring: null, ws: null, viewing: null, projectTick: 0 };
+export const S = { ready: false, me: null, friends: [], chats: [], msgs: {}, more: {}, typing: {}, open: null, online: true, sheet: null, toast: null, desk: null, reply: null, edit: null, backstage: false, ws: null, viewing: null, projectTick: 0 };
 const subs = new Set(); let queued = false;
 export function set(x) { Object.assign(S, x); if (!queued) { queued = true; queueMicrotask(() => { queued = false; subs.forEach((f) => f()); }); } }
 export function useS() { const [, f] = useState(0); useEffect(() => { const g = () => f((n) => n + 1); subs.add(g); g(); return () => subs.delete(g); }, []); return S; }
@@ -31,7 +31,7 @@ export const person = (uid) => { for (const c of S.chats) { const m = c.members.
 export async function boot() {
   try { const b = await api('/api/boot'); set({ ...b, chats: order(b.chats), ready: true }); look(); connect(); } catch (e) { if (e.status === 401) set({ ready: true, me: null }); else { set({ online: false }); setTimeout(boot, 3000); } }
 }
-export function signedOut() { hooks.lost?.(); wsStop(); desk?.signedOut?.(); set({ me: null, chats: [], friends: [], msgs: {}, open: null, sheet: null }); }
+export function signedOut() { wsStop(); desk?.signedOut?.(); set({ me: null, chats: [], friends: [], msgs: {}, open: null, sheet: null }); }
 
 export async function openChat(id) { set({ open: id, reply: null, edit: null, backstage: false }); if (!S.msgs[key(id)]) await act(() => load(id)); markRead(id); }
 export async function load(id, stage = false, older = false) {
@@ -64,14 +64,13 @@ function connect() {
   stop = false; clearTimeout(timer); const w = (S.ws = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`)); let first = true, last = Date.now();
   const beat = setInterval(() => { if (Date.now() - last > 45_000) w.close(); else if (w.readyState === 1) w.send('{"t":"ping"}'); }, 20_000);
   w.onmessage = (m) => { last = Date.now(); const e = JSON.parse(m.data); if (e.t === 'hello') { wait = 800; if (!S.online || !first) resync(); first = false; set({ online: true }); } else event(e); };
-  w.onclose = (e) => { clearInterval(beat); if (stop || w !== ws) return; if (e.code === 4001) return signedOut(); set({ online: false }); hooks.lost?.(); timer = setTimeout(connect, wait + Math.random() * 500); wait = Math.min(20_000, wait * 1.7); };
+  w.onclose = (e) => { clearInterval(beat); if (stop || w !== ws) return; if (e.code === 4001) return signedOut(); set({ online: false }); timer = setTimeout(connect, wait + Math.random() * 500); wait = Math.min(20_000, wait * 1.7); };
 }
 async function resync() { try { const b = await api('/api/boot'); for (const k of Object.keys(S.msgs)) if (k !== key(S.open, S.backstage)) delete S.msgs[k]; set({ ...b, chats: order(b.chats) }); if (S.open) await load(S.open, S.backstage); } catch { /* tried again at the next reconnect */ } }
-export const hooks = { call: null, lost: null };
+export const hooks = { p2p: null };
 async function event(e) {
-  if (e.t === 'call' || e.t === 'signal') return hooks.call?.(e);
+  if (e.t === 'p2p') return hooks.p2p?.(e);
   if (e.t === 'project') return set({ projectTick: S.projectTick + 1 });
-  if (e.t === 'msg' && e.m.thread === 'call') return hooks.call?.(e);
   if (e.t === 'msg') {
     const m = e.m, k = key(e.chat, m.thread === 'backstage'), l = S.msgs[k], c = S.chats.find((x) => x.id === e.chat);
     if (l) {
@@ -101,7 +100,7 @@ function clearTyping(chat, user, kind) { const t = S.typing[chat], k = `${kind}:
 let audio; addEventListener('pointerdown', () => { audio ||= new AudioContext(); audio.resume(); }, { passive: true });
 // Two glasses touching.
 export function beep() { if (S.me?.settings.sounds === false || !audio || audio.state !== 'running') return; const t = audio.currentTime; [[2093, 0, 0.05], [3136, 0.02, 0.035], [4699, 0.02, 0.015]].forEach(([f, d, v]) => { const o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0, t + d); g.gain.linearRampToValueAtTime(v, t + d + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.7); o.connect(g).connect(audio.destination); o.start(t + d); o.stop(t + d + 0.75); }); }
-export const snippet = (m) => (!m ? 'No messages yet' : m.deleted ? 'Message deleted' : m.type === 'summary' ? '📞 Call summary' : m.type === 'voice' ? `🎤 ${m.body || 'Voice note'}` : m.type === 'file' ? `📎 ${m.body || m.file?.name || 'File'}` : m.body.replace(/[*_`#>]/g, ''));
+export const snippet = (m) => (!m ? 'No messages yet' : m.deleted ? 'Message deleted' : m.type === 'voice' ? `🎤 ${m.body || 'Voice note'}` : m.type === 'file' ? `📎 ${m.body || m.file?.name || 'File'}` : m.body.replace(/[*_`#>]/g, ''));
 export const author = (m) => { const p = person(m.user); return m.kind === 'claude' ? p?.claudeName || 'A Claude' : p?.name || 'Someone who left'; };
 function ping(c, m) {
   if (!document.hidden && document.hasFocus() && S.open === c.id) return; beep();

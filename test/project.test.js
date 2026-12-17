@@ -37,3 +37,10 @@ test('files kept in the database come back byte for byte', async () => {
   assert.ok((await leon.api('/api/files/' + f)).j.equals(data));
   const r = await fetch(s.url + '/api/files/' + f, { headers: { Authorization: 'Bearer x', range: 'bytes=1048570-1048590' } }); assert.equal(r.status, 401);
 });
+test('a direct file is only a name and a size on the server', async () => {
+  const sha = 'a'.repeat(64), f = await anna.api('/api/files/offer', { chat: g, name: '../movie.mp4', mime: 'video/mp4', size: 3e9, sha });
+  assert.equal(f.s, 200); await anna.api(`/api/chats/${g}/messages`, { file: f.j.id });
+  const m = (await leon.api(`/api/chats/${g}/messages`)).j.at(-1).file; assert.equal(m.direct, true); assert.equal(m.name, 'movie.mp4'); assert.equal(m.sha, sha);
+  assert.equal((await leon.api('/api/files/' + f.j.id)).s, 409); assert.equal((await eve.api('/api/files/' + f.j.id)).s, 404);
+  assert.equal((await eve.api('/api/files/offer', { chat: g, name: 'x', size: 1, sha })).s, 404);
+});

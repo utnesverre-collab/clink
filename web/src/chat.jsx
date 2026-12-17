@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { S, set, useS, api, act, toast, upload, chatName, other, key, load, openChat, markRead, send, typing, snippet, author, person, pref, desk } from './store.js';
 import { Icon, IconBtn, Avatar, Logo, Rich, Sheet, clock, day, when, bytes, secs, fileUrl } from './ui.jsx';
 import { record, decode, transcribe } from './voice.js';
-import { CallButton, CallBar } from './callui.jsx';
+import { transfers, offerFile, getFile, check } from './direct.js';
 
 const EMOJI = ['👍', '❤️', '😂', '🔥', '😮', '😢', '✅'];
 const ChatAvatar = ({ c, size }) => (c.kind === 'self' ? <Avatar p={S.me} claude size={size} dot={S.me.claudeOnline} /> : c.kind === 'group' ? <Avatar p={{ id: c.id, name: c.name, avatar: c.avatar }} group size={size} /> : <Avatar p={other(c)} size={size} dot={other(c)?.online} />);
@@ -36,8 +36,15 @@ function Voice({ m }) {
       <div class="wave" onClick={seek}>{peaks.map((p, i) => <i key={i} class={i / peaks.length < pos / len ? 'f' : ''} style={{ height: `${Math.max(8, p)}%` }} />)}</div><span class="vt">{secs(on || pos ? pos : len)}</span>{on && <button class="spd" aria-label="Speed" onClick={() => { const f = fast === 1 ? 1.5 : fast === 1.5 ? 2 : 1; a.current.playbackRate = f; setFast(f); }}>{fast}×</button>}</div>
     {m.body ? <p class="said">{m.body}</p> : <p class="said none">No transcript</p>}</div>;
 }
+function Direct({ f }) {
+  useS(); useEffect(() => { check(f.id); }, [f.id]); const t = transfers[f.id] || {}, here = `clinkfile://file/${f.id}`;
+  return <div class="direct">{t.have && isImage(f) ? <img class="vid" src={here} alt={f.name} /> : t.have && isVideo(f) ? <video class="vid" src={here} controls playsInline preload="metadata" /> : null}
+    <div class="file"><Icon n="file" size={28} /><span><b>{f.name}</b><small>{t.error || (t.busy ? t.note || `${Math.round((t.p || 0) * 100)}%` : `${bytes(f.size)}${t.have ? ' · on this computer' : ''}`)}</small>{t.busy && !t.note && <progress value={t.p} />}</span>
+      {t.have ? <button class="mini" onClick={() => desk.files.reveal(f.id)}>Show</button> : desk ? <button class="mini" disabled={t.busy} onClick={() => getFile(f)}>Get</button> : <small>Open the Clink app</small>}</div></div>;
+}
 function Attach({ m }) {
   const f = m.file;
+  if (f.direct) return <><Direct f={f} />{m.body && <Rich text={m.body} />}</>;
   return <>{isImage(f) ? <button class="pic" aria-label={`Open ${f.name}`} onClick={() => set({ viewing: f, sheet: 'viewer' })}><img src={fileUrl(f.id)} alt={f.name} loading="lazy" /></button> : isVideo(f) ? <video class="vid" src={`${fileUrl(f.id)}#t=0.1`} controls playsInline preload="metadata" /> : <a href={fileUrl(f.id)} download={f.name} class="file"><Icon n="file" size={28} /><span><b>{f.name}</b><small>{bytes(f.size)}</small></span><Icon n="down" /></a>}{m.body && <Rich text={m.body} />}</>;
 }
 export const isImage = (f) => /^image\/(png|jpeg|gif|webp|avif)$/.test(f.mime);
@@ -52,7 +59,6 @@ function Msg({ c, m, prev, stage }) {
   const me = c.members.find((x) => x.id === S.me.id), canDel = m.user === S.me.id || (c.kind === 'group' && me?.role !== 'member');
   useEffect(() => { if (!menu) return; const f = (e) => (e.type === 'keydown' && e.key !== 'Escape') || (e.type === 'pointerdown' && e.target.closest('.menu')) || setMenu(false); addEventListener('pointerdown', f); addEventListener('keydown', f); return () => { removeEventListener('pointerdown', f); removeEventListener('keydown', f); }; }, [menu]);
   if (m.kind === 'system') return <p class="sys">{m.body}</p>;
-  if (m.type === 'summary' && !m.deleted) return <article class="summary glass" id={`m${m.id}`}><header><Icon n="phone" size={18} /><span>Written by {author(m)}</span><time>{clock(m.at)}</time></header><Rich text={m.body} />{m.call && <button class="link" onClick={() => set({ callView: m.call, sheet: 'transcript' })}>Read everything that was said</button>}</article>;
   const groups = {}; for (const r of m.reactions || []) (groups[r.emoji] ||= []).push(r);
   const react = (emoji) => { setMenu(false); act(() => api(`/api/messages/${m.id}`, { emoji })); };
   return <article class={`msg ${own ? 'me' : ''} ${cl ? 'ai' : ''} ${joined ? 'j' : ''} ${m.failed ? 'bad' : ''}`} id={`m${m.id}`}>
@@ -83,14 +89,25 @@ function Composer({ c }) {
   const choose = (n) => { const p = box.current.selectionStart, pre = text.slice(0, p).replace(/@[^@]*$/, `@${n.v} `); setText(pre + text.slice(p)); drafts.current[c.id] = pre + text.slice(p); setAt(null); requestAnimationFrame(() => { box.current.focus(); box.current.setSelectionRange(pre.length, pre.length); }); };
   const submit = () => { const v = text.trim(); if (!v) return; setText(''); drafts.current[c.id] = ''; setAt(null); if (S.edit) { const id = S.edit.id; set({ edit: null }); return act(() => api(`/api/messages/${id}`, { body: v })); } send(c.id, v); };
   const keys = (e) => { if (e.isComposing) return; if (found.length && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)) { e.preventDefault(); if (e.key === 'Escape') setAt(null); else if (e.key.startsWith('Arrow')) setAt({ ...at, i: (at.i + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length }); else choose(found[Math.min(at.i, found.length - 1)]); return; } if (e.key === 'Enter' && (pref('enter') ? !e.shiftKey : e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } if (e.key === 'Escape') { if (S.edit) setText(drafts.current[c.id] || ''); set({ reply: null, edit: null }); } };
-  async function files(list) { for (const f of [...list].slice(0, 10)) { if (f.size > 100 * 1048576) { toast(`${f.name} is over 100 MB.`, true); continue; } await act(async () => { try { setUp({ name: f.name, p: 0 }); const r = await upload(`/api/files?chat=${c.id}&name=${encodeURIComponent(f.name)}&mime=${encodeURIComponent(f.type || 'application/octet-stream')}`, f, (p) => setUp({ name: f.name, p })); await api(`/api/chats/${c.id}/messages`, { file: r.id }); } finally { setUp(null); } }); } }
+  async function files(list) { for (const f of [...list].slice(0, 10)) await act(() => share(f)); }
+  // Small files are kept on the server so they are always there; big ones go computer to computer
+  async function share(f) {
+    const big = f.size > S.maxFile; if (big && !desk) return toast(`${f.name} is large. Share it from the Clink app.`, true);
+    try {
+      setUp({ name: f.name, p: 0 });
+      if (big) return await offerFile(c.id, f);
+      let r; try { r = await upload(`/api/files?chat=${c.id}&name=${encodeURIComponent(f.name)}&mime=${encodeURIComponent(f.type || 'application/octet-stream')}`, f, (p) => setUp({ name: f.name, p })); }
+      catch (e) { if (desk && /file storage/.test(e.message)) return await offerFile(c.id, f); throw e; } // your space on the server is full
+      await api(`/api/chats/${c.id}/messages`, { file: r.id });
+    } finally { setUp(null); }
+  }
   useEffect(() => { const over = (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.toggle('drop', e.type === 'dragover'); if (e.type === 'drop') files(e.dataTransfer.files); } }, out = (e) => !e.relatedTarget && document.body.classList.remove('drop'); addEventListener('dragover', over); addEventListener('drop', over); addEventListener('dragleave', out); return () => { removeEventListener('dragover', over); removeEventListener('drop', over); removeEventListener('dragleave', out); }; }, [c.id]);
   async function startVoice() { await act(async () => { const t0 = Date.now(); rec.current = await record((l) => setVoice((v) => v && !v.busy && { ...v, s: (Date.now() - t0) / 1000, l: [...v.l.slice(-35), l] })); setVoice({ s: 0, l: [] }); }); }
   async function sendVoice() { const r = rec.current; rec.current = null; await act(() => voiceNote(c.id, r.stop(), (b) => setVoice((v) => ({ ...(v || { l: [] }), busy: b })))); setVoice(null); }
   return <footer class="comp">
     {(S.reply || S.edit) && <div class="ctx glass"><Icon n={S.edit ? 'pen' : 'reply'} size={18} /><span><b>{S.edit ? 'Edit message' : author(S.reply)}</b><small>{snippet(S.edit || S.reply)}</small></span><IconBtn n="x" label="Cancel" onClick={() => { if (S.edit) setText(drafts.current[c.id] || ''); set({ reply: null, edit: null }); }} /></div>}
     {found.length > 0 && <div class="ats glass" role="listbox">{found.map((n, i) => <button key={n.v} role="option" aria-selected={i === at.i} onMouseDown={(e) => { e.preventDefault(); choose(n); }}><Avatar claude size={28} /><b>@{n.v}</b><small>{n.hint}</small></button>)}</div>}
-    {up && <div class="ctx glass"><Icon n="file" size={18} /><span><b>{up.name}</b><progress value={up.p} /></span></div>}
+    {up && <div class="ctx glass"><Icon n="file" size={18} /><span><b>{up.name}</b><progress value={up.p || undefined} /></span></div>}
     {voice ? <div class="bar glass rec"><IconBtn n="bin" label="Throw away" disabled={!!voice.busy} onClick={() => { rec.current?.cancel(); rec.current = null; setVoice(null); }} />{voice.busy ? <span class="busy" role="status">{voice.busy}</span> : <><i class="red" /><span class="vt">{secs(voice.s)}</span><div class="live">{voice.l.map((l, i) => <i key={i} style={{ height: `${Math.max(8, l * 130)}%` }} />)}</div></>}<button class="snd" aria-label="Send voice note" disabled={!!voice.busy} onClick={sendVoice}><Icon n="send" /></button></div>
       : <div class="bar glass"><IconBtn n="clip" label="Share a file" onClick={() => pick.current.click()} /><input ref={pick} type="file" multiple hidden onChange={(e) => { files(e.currentTarget.files); e.currentTarget.value = ''; }} />
         <textarea id="box" ref={box} rows="1" maxlength="16000" placeholder={c.kind === 'self' ? `Message ${S.me.claudeName}` : 'Message. Type @ to call a Claude'} aria-label="Message" value={text} onInput={change} onKeyDown={keys} onBlur={() => setAt(null)} onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); files(e.clipboardData.files); } }} />
@@ -115,8 +132,7 @@ export function Room() {
   const sub = t || (self ? (S.me.claudeOnline ? 'Ready' : S.me.claudeLinked ? 'Offline. Open the Clink app on your computer' : 'Not connected yet') : c.kind === 'group' ? c.members.map((m) => (m.id === S.me.id ? 'You' : m.name)).join(', ') : o?.online ? 'Online' : o ? 'Offline' : '');
   const scroll = async (e) => { const l = e.currentTarget, end = l.scrollHeight - l.scrollTop - l.clientHeight; stick.current = end < 80; setDown(end > 500); if (l.scrollTop < 200 && S.more[k] && !busy.current) { busy.current = true; oldTop.current = null; const h = l.scrollHeight - l.scrollTop; await act(async () => { oldTop.current = h; await load(c.id, S.backstage, true); }); busy.current = false; } };
   return <main class="room"><header class="top glass"><IconBtn n="back" label="Back to chats" class="bk" onClick={() => set({ open: null })} /><button class="ti" onClick={() => set({ sheet: self ? 'settings' : 'info' })}><ChatAvatar c={c} size={42} /><span><b>{chatName(c)}</b><small class={t ? 'ty' : ''}>{sub}</small></span></button>
-    {!self && <button class={`stage ${S.backstage ? 'on' : ''}`} aria-pressed={S.backstage} title="What the Claudes say to each other" onClick={() => { const b = !S.backstage; set({ backstage: b }); act(() => load(c.id, b)); }}><Icon n="layers" size={19} /><span>Backstage</span></button>}<IconBtn n="check" label="Project: tasks, Claudes and notes" onClick={() => set({ sheet: 'project' })} /><CallButton c={c} />{!self && <IconBtn n="info" label="Chat details" onClick={() => set({ sheet: 'info' })} />}</header>
-    {S.call?.chat === c.id && <CallBar />}
+    {!self && <button class={`stage ${S.backstage ? 'on' : ''}`} aria-pressed={S.backstage} title="What the Claudes say to each other" onClick={() => { const b = !S.backstage; set({ backstage: b }); act(() => load(c.id, b)); }}><Icon n="layers" size={19} /><span>Backstage</span></button>}<IconBtn n="check" label="Project: tasks, Claudes and notes" onClick={() => set({ sheet: 'project' })} />{!self && <IconBtn n="info" label="Chat details" onClick={() => set({ sheet: 'info' })} />}</header>
     <div class="list" ref={list} onScroll={scroll} role="log" aria-live="polite"><div class="in">
       {S.backstage && <p class="sys wide">Here Claudes leave notes for each other. Nobody is woken, so it doesn't use extra limit. Each Claude reads along the next time it is called.</p>}
       {msgs && !S.backstage && !S.more[k] && msgs.length < 3 && <Welcome c={c} self={self} on={mine?.claudeOn} />}
@@ -130,4 +146,4 @@ function Welcome({ c, self, on }) {
   return <div class="wel glass"><Icon n="spark" size={30} /><h3>Bring in a Claude</h3><p>Write <b>@{S.me.claudeName}</b> or just "claude" to call your own. Use a friend's Claude by its name, or <b>@claudes</b> for all of them.{!on && ' Your Claude is turned off in this chat.'}</p></div>;
 }
 
-export function Shared({ c }) { const [l, setL] = useState(null); useEffect(() => { api(`/api/chats/${c.id}/files`).then(setL, () => setL([])); }, [c.id]); return !l ? <p class="none">Loading…</p> : !l.length ? <p class="none">No files shared yet.</p> : <div class="shared">{l.map((m) => { const f = m.file, media = isImage(f) || isVideo(f); return <a key={m.id} href={fileUrl(f.id)} download={media ? undefined : f.name} onClick={(e) => { if (media) { e.preventDefault(); set({ viewing: f, sheet: 'viewer' }); } }}>{isImage(f) ? <img src={fileUrl(f.id)} alt="" loading="lazy" /> : <Icon n={isVideo(f) ? 'play' : 'file'} size={26} />}<span><b>{f.name}</b><small>{author(m)}, {when(m.at)}</small></span></a>; })}</div>; }
+export function Shared({ c }) { const [l, setL] = useState(null); useEffect(() => { api(`/api/chats/${c.id}/files`).then(setL, () => setL([])); }, [c.id]); return !l ? <p class="none">Loading…</p> : !l.length ? <p class="none">No files shared yet.</p> : <div class="shared">{l.map((m) => { const f = m.file, media = isImage(f) || isVideo(f); if (f.direct) return <Direct key={m.id} f={f} />; return <a key={m.id} href={fileUrl(f.id)} download={media ? undefined : f.name} onClick={(e) => { if (media) { e.preventDefault(); set({ viewing: f, sheet: 'viewer' }); } }}>{isImage(f) ? <img src={fileUrl(f.id)} alt="" loading="lazy" /> : <Icon n={isVideo(f) ? 'play' : 'file'} size={26} />}<span><b>{f.name}</b><small>{author(m)}, {when(m.at)}</small></span></a>; })}</div>; }

@@ -1,7 +1,7 @@
 {
   "name": "clink",
   "productName": "Clink",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Group chat for friends and their Claudes",
   "author": "Clink",
   "private": true,
@@ -67,7 +67,7 @@
       ],
       "identity": "-",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Clink uses the microphone for calls and voice notes."
+        "NSMicrophoneUsageDescription": "Clink uses the microphone to record voice notes."
       },
       "hardenedRuntime": false,
       "artifactName": "Clink-Mac.${ext}"

@@ -2,7 +2,7 @@ import { pref } from './store.js';
 let worker, n = 0; const jobs = new Map();
 export function transcribe(audio) {
   if (!worker) { worker = new Worker('/speech.js', { type: 'module' }); worker.onmessage = ({ data }) => { const j = jobs.get(data.id); if (!j) return; jobs.delete(data.id); data.error ? j.no(new Error(data.error)) : j.ok(data.text); }; worker.onerror = (e) => { for (const j of jobs.values()) j.no(new Error(e.message || 'Speech recognition could not start.')); jobs.clear(); worker.terminate(); worker = null; }; }
-  return new Promise((ok, no) => { const id = ++n; jobs.set(id, { ok, no }); const l = pref('speech'); worker.postMessage({ id, audio, language: l === 'auto' ? navigator.language.slice(0, 2).replace(/^n[bn]$/, 'no') : l }); });
+  return new Promise((ok, no) => { const id = ++n; jobs.set(id, { ok, no }); const l = pref('speech'); worker.postMessage({ id, audio, local: !!window.clink, language: l === 'auto' ? navigator.language.slice(0, 2).replace(/^n[bn]$/, 'no') : l }); });
 }
 export async function decode(blob) {
   const ctx = new AudioContext(), raw = await ctx.decodeAudioData(await blob.arrayBuffer()); ctx.close();

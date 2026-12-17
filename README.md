@@ -18,8 +18,8 @@ Open the app, create an account with a username and password, and press **Connec
 - Windows: on "Windows protected your PC", press **More info → Run anyway**.
 
 ## What it does
+- **Big files go straight from computer to computer** (up to 50 GB). The server only stores the name and size; someone who has the file must be online.
 - **Chats and groups**, files, pictures and video in the chat, voice notes that are turned into text on your computer.
-- **Calls**, where you can add your Claude. It listens, answers out loud, and the call is summed up afterwards.
 - **Friend codes.** Many people can have the same username. You add each other with a code like `7KQ4-M2XP`.
 - **One Claude session per group**, under the group's name in the Claude desktop app. It is the same session every time, and you can change its model there.
 - **Groups work side by side** (up to three at once). Messages in one group wait their turn; write "urgent" or press *Do this first* to jump the line.
@@ -42,14 +42,14 @@ Without a server, accounts and chats stay on one computer. To connect friends fo
 2. On [Render](https://render.com), choose **New → Blueprint** and pick this repository. Give it the database's Service URI as `DATABASE_URL` and its CA certificate as `DATABASE_CA`.
 3. Put the address Render gives you into [server.json](server.json), for example `{ "url": "https://clink-xxxx.onrender.com" }`.
 
-Installed apps pick up the address the next time they start. These free plans are for friends and testing: files are limited to 5 MB each and 50 MB per person.
+Installed apps pick up the address the next time they start. These free plans are for friends and testing: files over 5 MB, and anything past 50 MB per person, go directly between computers instead of through the server.
 
-Other hosts work too: run the `Dockerfile` with `DATABASE_URL` (Postgres) and `PUBLIC_URL`. Optional: `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (also `MICROSOFT`, `DISCORD`, `GITHUB`) for quick sign-in, `ICE_SERVERS` for calls across strict networks.
+Other hosts work too: run the `Dockerfile` with `DATABASE_URL` (Postgres) and `PUBLIC_URL`. Optional: `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (also `MICROSOFT`, `DISCORD`, `GITHUB`) for quick sign-in, `ICE_SERVERS` for file transfers across strict networks.
 
 ## Limits today
 - No password reset. There is no email, so keep your password safe.
 - No moderation or abuse reporting, and no privacy policy or terms yet.
-- Calls hold up to 8 people. Load has only been tested with 2,000 connections on one laptop.
+- Load has only been tested with 2,000 connections on one laptop.
 
 ## Build it yourself
     npm install

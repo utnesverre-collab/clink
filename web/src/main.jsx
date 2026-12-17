@@ -6,7 +6,6 @@ import { startSky } from './sky.js';
 import { Logo } from './ui.jsx';
 import { Auth } from './auth.jsx';
 import { Side, Room, Viewer } from './chat.jsx';
-import { Ring, CallBar, Transcript } from './callui.jsx';
 import { Project } from './project.jsx';
 import { Client, PromptMaker } from './client.jsx';
 import { Sheet } from './ui.jsx';
@@ -21,8 +20,8 @@ function App() {
   if (!S.ready) return <div class="load"><Logo size={84} />{!S.online && <p>Connecting…</p>}</div>;
   if (!S.me) return <><Auth />{toast}</>;
   if (isClient) return <><Client />{toast}</>;
-  const Sh = { settings: Settings, new: NewSheet, info: Info, first: First, claude: OnlyClaude, transcript: Transcript, viewer: Viewer, project: Project, prompt: Prompt }[S.sheet];
-  return <><div class={`shell ${S.open ? 'inchat' : ''}`}><Side /><Room /></div>{S.call && S.call.chat !== S.open && <div class="callfloat"><CallBar /></div>}<Ring />{Sh && <Sh key={S.sheet} />}{toast}</>;
+  const Sh = { settings: Settings, new: NewSheet, info: Info, first: First, claude: OnlyClaude, viewer: Viewer, project: Project, prompt: Prompt }[S.sheet];
+  return <><div class={`shell ${S.open ? 'inchat' : ''}`}><Side /><Room /></div>{Sh && <Sh key={S.sheet} />}{toast}</>;
 }
 if (desk) document.documentElement.dataset.desk = desk.platform;
 look(); startSky(document.getElementById('sky')); render(<App />, document.getElementById('app')); boot();

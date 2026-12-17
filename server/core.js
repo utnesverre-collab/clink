@@ -23,8 +23,7 @@ export function called(m, owner, chatKind) {
   if (m.kind === 'system' || m.thread === 'backstage' || (m.user === owner.id && m.kind === 'claude')) return false;
   if (chatKind === 'self') return m.kind === 'human';
   const end = '(?![\\p{L}\\p{N}_])';
-  // Speech recognition often writes the name as it sounds
-  const b = chatKind === 'call' ? m.body.replace(/(^|[.!?]\s+)((?:hey|hi|ok|okay)[, ]+)?(?:cloud|claud|clod|klaud)(?![\p{L}])/giu, '$1$2claude') : m.body;
+  const b = m.body;
   if (new RegExp(`@claudes${end}`, 'iu').test(b) || new RegExp(`@${esc(owner.claudeName)}${end}`, 'iu').test(b)) return true;
   if (m.kind !== 'human') return false;
   if (m.replyClaude === owner.id) return true;
@@ -40,8 +39,8 @@ export function makeCore(db, publish) {
   const { q, one } = db;
   const toChat = (c, t, extra) => publish({ c, t, ...extra }), toUsers = (u, t, extra) => publish({ u, t, ...extra });
 
-  const MSG = `m.id, m.chat_id as chat, m.call_id as call, m.user_id as "user", m.kind, m.thread, m.type, m.body, m.edited, m.deleted, m.at,
-    case when f.id is null or m.deleted then null else json_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size, 'secs', f.secs, 'peaks', f.peaks) end as file,
+  const MSG = `m.id, m.chat_id as chat, m.user_id as "user", m.kind, m.thread, m.type, m.body, m.edited, m.deleted, m.at,
+    case when f.id is null or m.deleted then null else json_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size, 'secs', f.secs, 'peaks', f.peaks, 'direct', f.direct, 'sha', f.sha) end as file,
     case when r.id is null then null else json_build_object('id', r.id, 'user', r.user_id, 'kind', r.kind, 'body', left(r.body, 140), 'type', r.type) end as reply,
     coalesce((select json_agg(json_build_object('emoji', x.emoji, 'user', x.user_id, 'kind', x.kind)) from reactions x where x.message_id = m.id), '[]') as reactions`;
   const FROM = 'from messages m left join files f on f.id = m.file_id left join messages r on r.id = m.reply_to';
@@ -141,8 +140,7 @@ export function makeCore(db, publish) {
           from members x join users u on u.id = x.user_id where x.chat_id = c.id) as members,
         (select count(*)::int from (select 1 from messages n where n.chat_id = c.id and n.thread = 'main' and n.id > greatest(m.read_id, m.since_id) and n.kind <> 'system' and not (n.user_id = $1 and n.kind = 'human') limit 100) z) as unread,
         (select json_build_object('id', l.id, 'user', l.user_id, 'kind', l.kind, 'type', l.type, 'body', left(l.body, 120), 'deleted', l.deleted, 'at', l.at) from messages l where l.chat_id = c.id and l.thread = 'main' and l.id > m.since_id order by l.id desc limit 1) as last
-,
-        (select json_build_object('id', k.id, 'chat', k.chat_id, 'by', k.started_by, 'people', coalesce((select json_agg(json_build_object('user', p.user_id, 'claude', p.claude)) from call_people p where p.call_id = k.id), '[]')) from calls k where k.chat_id = c.id and k.ended is null) as call
+
         from members m join chats c on c.id = m.chat_id where m.user_id = $1 ${only ? 'and c.id = $2' : ''} order by m.pinned desc, c.last_at desc limit 500`, only ? [uid, id(only)] : [uid]);
       return rows;
     },
@@ -222,14 +220,13 @@ export function makeCore(db, publish) {
     async messages(uid, cid, { before, thread = 'main', limit = 50 } = {}) {
       const m = await member(uid, cid);
       const rows = await q(`select ${MSG} ${FROM} where m.chat_id = $1 and m.thread = $2 and m.id > $3 and m.id < $4 order by m.id desc limit $5`,
-        [m.chat_id, ['backstage', 'call'].includes(thread) ? thread : 'main', m.since_id, Number(before) || Number.MAX_SAFE_INTEGER, Math.min(100, Math.max(1, Number(limit) || 50))]);
+        [m.chat_id, thread === 'backstage' ? thread : 'main', m.since_id, Number(before) || Number.MAX_SAFE_INTEGER, Math.min(100, Math.max(1, Number(limit) || 50))]);
       return rows.reverse();
     },
     async system(cid, body) { const [r] = await q("insert into messages(chat_id, kind, type, body) values($1,'system','text',$2) returning id", [cid, body]); toChat(cid, 'msg', { id: r.id }); },
     async send(who, cid, j) {
       const uid = who.user, m = await member(uid, cid), c = m.chat_id, claude = who.kind === 'claude';
-      const live = claude && j.call ? await one('select c.id from calls c join call_people p on p.call_id = c.id where c.id = $1 and c.chat_id = $2 and c.ended is null and p.user_id = $3 and p.claude', [Number(j.call) || 0, c, uid]) : null;
-      const thread = live ? 'call' : j.thread === 'backstage' ? 'backstage' : 'main';
+      const thread = j.thread === 'backstage' ? 'backstage' : 'main';
       if (claude && !m.claude_on) throw new Fail(403, 'Claude is turned off in this chat.');
       if (thread === 'backstage' && !claude) throw new Fail(403, 'Only Claudes write backstage.');
       if (m.chat_kind === 'dm') { const o = await one('select user_id from members where chat_id = $1 and user_id <> $2', [c, uid]); if (!o || (await friendship(uid, o.user_id))?.status !== 'ok') throw new Fail(403, 'You can only write to friends.'); }
@@ -237,42 +234,31 @@ export function makeCore(db, publish) {
       if (j.file && !file) throw new Fail(400, 'That file was not found.');
       const type = file ? (j.voice && file.mime.startsWith('audio/') ? 'voice' : 'file') : 'text', body = text(j.body ?? '', 16_000, 'The message', file ? 0 : 1);
       const reply = j.reply ? await one('select id, user_id, kind from messages where id = $1 and chat_id = $2 and id > $3', [id(j.reply), c, m.since_id]) : null;
-      const [row] = await q('insert into messages(chat_id, user_id, kind, thread, type, body, file_id, reply_to, call_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id', [c, uid, claude ? 'claude' : 'human', thread, type, body, file?.id ?? null, reply?.id ?? null, live?.id ?? null]);
+      const [row] = await q('insert into messages(chat_id, user_id, kind, thread, type, body, file_id, reply_to) values($1,$2,$3,$4,$5,$6,$7,$8) returning id', [c, uid, claude ? 'claude' : 'human', thread, type, body, file?.id ?? null, reply?.id ?? null]);
       if (thread === 'main') await q('update chats set last_at = now() where id = $1', [c]);
       if (!claude) await q('update members set read_id = greatest(read_id, $3) where chat_id = $1 and user_id = $2', [c, uid, row.id]);
       toChat(c, 'msg', { id: row.id });
-      const woken = thread !== 'backstage' ? await core.wake(c, live ? 'call' : m.chat_kind, { call: live?.id, id: row.id, user: uid, kind: claude ? 'claude' : 'human', thread, body, replyClaude: reply?.kind === 'claude' ? reply.user_id : null }) : 0;
+      const woken = thread !== 'backstage' ? await core.wake(c, m.chat_kind, { id: row.id, user: uid, kind: claude ? 'claude' : 'human', thread, body, replyClaude: reply?.kind === 'claude' ? reply.user_id : null }) : 0;
       return { id: row.id, woken };
     },
     async wake(c, chatKind, m) {
-      if (chatKind !== 'self' && chatKind !== 'call' && !/claude|@/i.test(m.body) && !m.replyClaude) return 0; // the usual case, kept cheap
+      if (chatKind !== 'self' && !/claude|@/i.test(m.body) && !m.replyClaude) return 0; // the usual case, kept cheap
       if (m.kind === 'claude') { // Claudes calling each other stop after a while, until a person writes
-        const max = m.thread === 'call' ? 4 : QUIET_AFTER;
+        const max = QUIET_AFTER;
         const last = await q("select kind from messages where chat_id = $1 and thread = $3 and kind <> 'system' order by id desc limit $2", [c, max + 1, m.thread]);
         if (last.length > max && last.every((x) => x.kind === 'claude')) return 0;
       }
       const owners = await q(`select u.id, u.name, u.username, u.claude_name as "claudeName" from members x join users u on u.id = x.user_id where x.chat_id = $1 and x.claude_on
         and (u.id = $2 or u.claude_who = 'everyone' or (u.claude_who = 'friends' and exists(select 1 from friends f where f.a = least(u.id, $2::bigint) and f.b = greatest(u.id, $2::bigint) and f.status = 'ok')))`, [c, m.user]);
-      let pool = owners;
-      if (m.call) { const on = new Set((await q('select user_id from call_people where call_id = $1 and claude', [m.call])).map((r) => r.user_id)); pool = owners.filter((o) => on.has(o.id)); }
-      let hit = pool.filter((o) => called(m, o, chatKind)).map((o) => o.id);
-      // With only one Claude on a call, saying "Claude" is enough for anyone
-      if (!hit.length && m.call && m.kind === 'human' && pool.length === 1 && /(^|[.!?,]\s*|\b(?:hey|hi|ok|okay)\s+)(claude|cloud)\b/i.test(m.body)) hit = [pool[0].id];
+      const hit = owners.filter((o) => called(m, o, chatKind)).map((o) => o.id);
       if (!hit.length) return 0;
-      await q('insert into wakes(user_id, chat_id, message_id, by_ids, call_id, priority) select x, $2, $3, array[$4::bigint], $5::bigint, $6::boolean from unnest($1::bigint[]) x on conflict(user_id, chat_id) do update set message_id = greatest(wakes.message_id, excluded.message_id), call_id = excluded.call_id, priority = wakes.priority or excluded.priority, by_ids = case when excluded.by_ids[1] = any(wakes.by_ids) then wakes.by_ids else wakes.by_ids || excluded.by_ids end', [hit, c, m.id, m.kind === 'claude' ? 0 : m.user, m.call ?? null, /\b(urgent|asap|priorit(y|ise|ize))\b/i.test(m.body)]);
+      await q('insert into wakes(user_id, chat_id, message_id, by_ids, priority) select x, $2, $3, array[$4::bigint], $5::boolean from unnest($1::bigint[]) x on conflict(user_id, chat_id) do update set message_id = greatest(wakes.message_id, excluded.message_id), priority = wakes.priority or excluded.priority, by_ids = case when excluded.by_ids[1] = any(wakes.by_ids) then wakes.by_ids else wakes.by_ids || excluded.by_ids end', [hit, c, m.id, m.kind === 'claude' ? 0 : m.user, /\b(urgent|asap|priorit(y|ise|ize))\b/i.test(m.body)]);
       toUsers(hit, 'wake');
       return hit.length;
     },
     // Everything a Claude missed in one chat, in one go. This is what makes talking
     // cheap: backstage messages wait here until the Claude is called anyway.
     async nextWake(uid, skip = []) { // skip: chats this Claude is already busy in
-      const sum = await one('select id, chat_id from calls where summarizer = $1 and summary_id is null and ended is not null and not (chat_id = any($2::bigint[])) order by ended limit 1', [uid, skip]);
-      if (sum) {
-        const [chat] = await core.chats(uid, sum.chat_id), m = chat && (await member(uid, sum.chat_id));
-        if (!chat) { await q('update calls set summarizer = null where id = $1', [sum.id]); return core.nextWake(uid, skip); }
-        const rows = await q(`select ${MSG} ${FROM} where m.call_id = $1 and m.thread = 'call' and m.id > $2 and not m.deleted order by m.id desc limit 600`, [sum.id, m.since_id]);
-        return { summary: sum.id, chat, messages: rows.reverse(), byOwner: false, me: await core.me(uid) };
-      }
       const w = await one("select * from wakes where user_id = $1 and not (chat_id = any($2::bigint[])) order by priority desc, at limit 1", [uid, skip]);
       if (!w) return null;
       const m = await one('select * from members where chat_id = $1 and user_id = $2', [w.chat_id, uid]);
@@ -281,8 +267,7 @@ export function makeCore(db, publish) {
       const rows = (await q(`select ${MSG} ${FROM} where m.chat_id = $1 and m.id > greatest($2::bigint, $3::bigint) and not m.deleted and not (m.user_id = $4 and m.kind = 'claude' and $5 <> 'self') order by m.id desc limit 60`, [w.chat_id, m.claude_read_id, m.since_id, uid, chat.kind])).reverse();
       const upto = Math.max(w.message_id, rows.at(-1)?.id ?? 0);
       // byOwner: nobody else took part in calling this Claude, so its owner's say-so counts
-      const live = w.call_id && (await one('select 1 from call_people p join calls c on c.id = p.call_id where c.id = $1 and p.user_id = $2 and p.claude and c.ended is null', [w.call_id, uid]));
-      return { chat, messages: rows, upto, call: live ? Number(w.call_id) : null, byOwner: w.by_ids.every((x) => Number(x) === uid), me: await core.me(uid) };
+      return { chat, messages: rows, upto, byOwner: w.by_ids.every((x) => Number(x) === uid), me: await core.me(uid) };
     },
     queue: (uid) => q(`select w.chat_id as chat, w.priority, w.at, (select left(m.body, 140) from messages m where m.id = w.message_id) as text,
       (select u.name from messages m join users u on u.id = m.user_id where m.id = w.message_id) as "from" from wakes w where w.user_id = $1 order by w.priority desc, w.at`, [uid]),
