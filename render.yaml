@@ -1,5 +1,5 @@
-# One-click hosting on Render. Free plans sleep when unused and the free database
-# is removed after a while: move to paid plans before real people rely on it.
+# Free hosting without a payment card: this web service on Render, the database on Aiven.
+# Free plans are small and sleep when unused. Move to paid ones before a big audience.
 services:
   - type: web
     name: clink
@@ -9,9 +9,8 @@ services:
     envVars:
       - { key: TRUST_PROXY, value: "1" }
       - { key: FILES_IN_DB, value: "1" }
-      - { key: MAX_FILE_MB, value: "15" }
-      - key: DATABASE_URL
-        fromDatabase: { name: clink-db, property: connectionString }
-databases:
-  - name: clink-db
-    plan: free
+      - { key: MAX_FILE_MB, value: "5" }
+      - { key: MAX_OWN_MB, value: "50" }
+      - { key: DB_POOL, value: "10" }
+      - { key: DATABASE_URL, sync: false }
+      - { key: DATABASE_CA, sync: false }

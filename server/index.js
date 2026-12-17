@@ -15,7 +15,7 @@ import { makeProject } from './project.js';
 import { makeStore } from './store.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.dirname(HERE);
-const MAX_FILE = Number(process.env.MAX_FILE_MB || 100) * 1048576, MAX_OWN = 2 * 1024 ** 3, SESSION_DAYS = 90;
+const MAX_FILE = Number(process.env.MAX_FILE_MB || 100) * 1048576, MAX_OWN = Number(process.env.MAX_OWN_MB || 2048) * 1048576, SESSION_DAYS = 90;
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm', '.json': 'application/json', '.onnx': 'application/octet-stream', '.mjs': 'text/javascript', '.webmanifest': 'application/manifest+json' };
 const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|audio\/(webm|mp4|mpeg|ogg|wav|x-wav|aac)|video\/(mp4|webm|quicktime))$/;
 const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -132,7 +132,7 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
     let peaks = null; try { const p = JSON.parse(s.get('peaks') || 'null'); if (Array.isArray(p)) peaks = p.slice(0, 64).map((x) => Math.min(100, Math.max(0, Number(x) | 0))); } catch { /* no waveform */ }
     const fid = randomBytes(16).toString('hex'), full = store.temp(fid); let size = 0;
     try {
-      await pipeline(req, new Transform({ transform(d, _, cb) { size += d.length; cb(size > max ? big() : used + size > MAX_OWN ? new Fail(507, 'You have used all your file storage (2 GB).') : null, d); } }), fs.createWriteStream(full, { mode: 0o600 }));
+      await pipeline(req, new Transform({ transform(d, _, cb) { size += d.length; cb(size > max ? big() : used + size > MAX_OWN ? new Fail(507, `You have used all your file storage (${MAX_OWN / 1048576} MB).`) : null, d); } }), fs.createWriteStream(full, { mode: 0o600 }));
       if (!size) throw new Fail(400, 'That file is empty.');
       await store.save(fid, full);
       await q('insert into files(id, owner, chat_id, name, mime, size, secs, peaks) values($1,$2,$3,$4,$5,$6,$7,$8)', [fid, me.user, chat, name, mime, size, Math.min(3600, Math.max(0, Number(s.get('secs')) || 0)) || null, peaks && JSON.stringify(peaks)]);

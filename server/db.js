@@ -43,7 +43,11 @@ export async function openDb({ url = process.env.DATABASE_URL, dir } = {}) {
   if (url) {
     const { default: pg } = await import('pg');
     pg.types.setTypeParser(20, Number); // ids fit safely in a JS number
-    const pool = new pg.Pool({ connectionString: url, max: Number(process.env.DB_POOL || 20) });
+    // Some hosts sign their database certificate themselves: DATABASE_CA holds theirs (as text or base64)
+    let ca = (process.env.DATABASE_CA || '').trim().replaceAll('\\n', '\n');
+    if (ca && !ca.startsWith('-----')) ca = Buffer.from(ca, 'base64').toString();
+    const at = ca ? { connectionString: url.replace(/([?&])sslmode=[^&]*&?/, '$1').replace(/[?&]$/, ''), ssl: { ca } } : { connectionString: url };
+    const pool = new pg.Pool({ ...at, max: Number(process.env.DB_POOL || 20) });
     pool.on('error', (e) => console.error('database:', e.message));
     db = {
       q: async (sql, args) => (await pool.query(sql, args)).rows,
@@ -55,7 +59,7 @@ export async function openDb({ url = process.env.DATABASE_URL, dir } = {}) {
       notify: (ch, text) => pool.query('select pg_notify($1,$2)', [ch, text]),
       async listen(ch, fn) {
         const connect = async () => {
-          const c = new pg.Client({ connectionString: url });
+          const c = new pg.Client(at);
           let gone = false;
           const again = () => { if (!gone) { gone = true; c.end().catch(() => {}); setTimeout(() => connect().catch(again), 1000); } };
           c.on('error', again); c.on('end', again);

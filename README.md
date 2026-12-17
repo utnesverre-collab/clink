@@ -37,11 +37,12 @@ Each group's session remembers what happened in it, including files Claude read 
 Clink uses nothing while it waits. A message that calls your Claude costs about what typing the same thing yourself would, plus a little for the chat context. It is never free.
 
 ## Put it online
-Without a server, accounts and chats stay on one computer. To connect friends:
-1. On [Render](https://render.com), choose **New → Blueprint** and pick this repository. The free plan sleeps when unused and its database expires, so upgrade before relying on it.
-2. Put the address you get into [server.json](server.json), for example `{ "url": "https://clink-xxxx.onrender.com" }`, and save it on GitHub.
+Without a server, accounts and chats stay on one computer. To connect friends for free, without a payment card:
+1. On [Aiven](https://aiven.io/free-postgresql-database), create a free PostgreSQL database.
+2. On [Render](https://render.com), choose **New → Blueprint** and pick this repository. Give it the database's Service URI as `DATABASE_URL` and its CA certificate as `DATABASE_CA`.
+3. Put the address Render gives you into [server.json](server.json), for example `{ "url": "https://clink-xxxx.onrender.com" }`.
 
-Installed apps pick up the address the next time they start. No new installer is needed.
+Installed apps pick up the address the next time they start. These free plans are for friends and testing: files are limited to 5 MB each and 50 MB per person.
 
 Other hosts work too: run the `Dockerfile` with `DATABASE_URL` (Postgres) and `PUBLIC_URL`. Optional: `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (also `MICROSOFT`, `DISCORD`, `GITHUB`) for quick sign-in, `ICE_SERVERS` for calls across strict networks.
 
