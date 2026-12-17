@@ -19,7 +19,7 @@ export function Side() {
     <header class="brand"><Logo size={34} /><h1>Clink</h1>{desk && <IconBtn n="spark" label="Open the Clink client (your Claude)" onClick={() => desk.client.open()} />}<IconBtn n="pen" label="Prompt maker" onClick={() => set({ sheet: 'prompt' })} /><IconBtn n="plus" label="New chat or friend" class={req ? 'badge' : ''} onClick={() => set({ sheet: 'new' })} /><button class="meb" aria-label="Settings" title="Settings" onClick={() => set({ sheet: 'settings' })}><Avatar p={S.me} size={34} /></button></header>
     <label class="find"><Icon n="search" size={18} /><input type="search" placeholder="Search chats and messages" aria-label="Search chats and messages" value={q} onInput={(e) => setQ(e.currentTarget.value)} /></label>
     {!S.online && <p class="off" role="status">Connecting again…</p>}
-    <nav class="chats" aria-label="Chats">{list.map((c) => { const t = typingText(c.id), l = c.last, own = l?.kind === 'human' && l.user === S.me.id; return <button key={c.id} class={`chat ${S.open === c.id ? 'on' : ''}`} aria-current={S.open === c.id} onClick={() => openChat(c.id)}>
+    <nav class="chats" aria-label="Chats">{list.map((c) => { const t = typingText(c.id), l = c.last, own = l?.kind === 'human' && l.user === S.me.id; return <button key={c.id} class={`chat ${S.open === c.id ? 'on' : ''}`} aria-current={S.open === c.id} onClick={() => openChat(c.id)} onContextMenu={(e) => { if (desk?.sessionMenu) { e.preventDefault(); desk.sessionMenu(c.id, chatName(c)); } }}>
       <ChatAvatar c={c} size={50} /><span class="cn"><b>{chatName(c)}</b>{l && <time>{when(l.at)}</time>}</span>
       <span class="cl">{t ? <em>{t}</em> : <span class="sn">{own && <Ticks c={c} m={l} />}{l && !own && c.kind === 'group' && l.kind !== 'system' ? `${author(l)}: ` : ''}{l ? snippet(l) : c.kind === 'self' ? 'Ask your Claude anything' : 'Say hi'}</span>}{c.muted && <Icon n="mute" size={15} />}{c.pinned && <Icon n="pin" size={15} />}{c.unread > 0 && <i class="un" aria-label={`${c.unread} unread`}>{c.unread > 99 ? '99+' : c.unread}</i>}</span></button>; })}
       {hits.length > 0 && <h3>Messages</h3>}{hits.map((m) => { const c = S.chats.find((x) => x.id === m.chat); return c && <button key={`h${m.id}`} class="chat hit" onClick={() => openChat(c.id)}><ChatAvatar c={c} size={38} /><span class="cn"><b>{chatName(c)}</b><time>{when(m.at)}</time></span><span class="cl"><span class="sn">{author(m)}: {snippet(m)}</span></span></button>; })}
@@ -37,9 +37,9 @@ function Voice({ m }) {
     {m.body ? <p class="said">{m.body}</p> : <p class="said none">No transcript</p>}</div>;
 }
 function Direct({ f }) {
-  useS(); useEffect(() => { check(f.id); }, [f.id]); const t = transfers[f.id] || {}, here = `clinkfile://file/${f.id}`;
-  return <div class="direct">{t.have && isImage(f) ? <img class="vid" src={here} alt={f.name} /> : t.have && isVideo(f) ? <video class="vid" src={here} controls playsInline preload="metadata" /> : null}
-    <div class="file"><Icon n="file" size={28} /><span><b>{f.name}</b><small>{t.error || (t.busy ? t.note || `${Math.round((t.p || 0) * 100)}%` : `${bytes(f.size)}${t.have ? ' · on this computer' : ''}`)}</small>{t.busy && !t.note && <progress value={t.p} />}</span>
+  useS(); useEffect(() => { check(f.id); }, [f.id]); const t = transfers[f.id] || {}, parts = Math.ceil(f.size / 15e9), here = `clinkfile://file/${f.id}`;
+  return <div class="direct">{t.have && /\.(png|jpe?g|gif|webp)$/i.test(f.name) ? <img class="vid" src={here} alt={f.name} /> : t.have && /\.(mp4|m4v|mov|webm)$/i.test(f.name) ? <video class="vid" src={here} controls playsInline preload="metadata" /> : null}
+    <div class="file"><Icon n={f.mime === 'application/x-clink-folder' ? 'folder' : 'file'} size={28} /><span><b>{f.name}</b><small>{t.error || (t.busy ? t.note || `${parts > 1 ? `Part ${t.part} of ${parts} · ` : ''}${Math.floor((t.p || 0) * 100)}%` : `${bytes(f.size)}${parts > 1 ? ` · ${parts} parts` : ''}${t.have ? ' · on this computer' : ''}`)}</small>{t.busy && !t.note && <progress value={t.p} />}</span>
       {t.have ? <button class="mini" onClick={() => desk.files.reveal(f.id)}>Show</button> : desk ? <button class="mini" disabled={t.busy} onClick={() => getFile(f)}>Get</button> : <small>Open the Clink app</small>}</div></div>;
 }
 function Attach({ m }) {
@@ -89,19 +89,32 @@ function Composer({ c }) {
   const choose = (n) => { const p = box.current.selectionStart, pre = text.slice(0, p).replace(/@[^@]*$/, `@${n.v} `); setText(pre + text.slice(p)); drafts.current[c.id] = pre + text.slice(p); setAt(null); requestAnimationFrame(() => { box.current.focus(); box.current.setSelectionRange(pre.length, pre.length); }); };
   const submit = () => { const v = text.trim(); if (!v) return; setText(''); drafts.current[c.id] = ''; setAt(null); if (S.edit) { const id = S.edit.id; set({ edit: null }); return act(() => api(`/api/messages/${id}`, { body: v })); } send(c.id, v); };
   const keys = (e) => { if (e.isComposing) return; if (found.length && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)) { e.preventDefault(); if (e.key === 'Escape') setAt(null); else if (e.key.startsWith('Arrow')) setAt({ ...at, i: (at.i + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length }); else choose(found[Math.min(at.i, found.length - 1)]); return; } if (e.key === 'Enter' && (pref('enter') ? !e.shiftKey : e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } if (e.key === 'Escape') { if (S.edit) setText(drafts.current[c.id] || ''); set({ reply: null, edit: null }); } };
+  useEffect(() => { desk?.files.hashing?.((p) => setUp((u) => u && { ...u, p })); }, []);
   async function files(list) { for (const f of [...list].slice(0, 10)) await act(() => share(f)); }
   // Small files are kept on the server so they are always there; big ones go computer to computer
-  async function share(f) {
-    const big = f.size > S.maxFile; if (big && !desk) return toast(`${f.name} is large. Share it from the Clink app.`, true);
+  async function share(f, folder = false) {
+    const big = folder || f.size > S.maxFile || (desk && !f.size); if (big && !desk) return toast('Share large files and folders from the Clink app.', true);
     try {
-      setUp({ name: f.name, p: 0 });
+      setUp({ name: big ? `Preparing ${f?.name || 'folder'}…` : f.name, p: 0 });
       if (big) return await offerFile(c.id, f);
       let r; try { r = await upload(`/api/files?chat=${c.id}&name=${encodeURIComponent(f.name)}&mime=${encodeURIComponent(f.type || 'application/octet-stream')}`, f, (p) => setUp({ name: f.name, p })); }
       catch (e) { if (desk && /file storage/.test(e.message)) return await offerFile(c.id, f); throw e; } // your space on the server is full
       await api(`/api/chats/${c.id}/messages`, { file: r.id });
     } finally { setUp(null); }
   }
-  useEffect(() => { const over = (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.toggle('drop', e.type === 'dragover'); if (e.type === 'drop') files(e.dataTransfer.files); } }, out = (e) => !e.relatedTarget && document.body.classList.remove('drop'); addEventListener('dragover', over); addEventListener('drop', over); addEventListener('dragleave', out); return () => { removeEventListener('dragover', over); removeEventListener('drop', over); removeEventListener('dragleave', out); }; }, [c.id]);
+  useEffect(() => {
+    const over = (e) => {
+      if (!e.dataTransfer?.types.includes('Files')) return;
+      e.preventDefault(); document.body.classList.toggle('drop', e.type === 'dragover');
+      if (e.type !== 'drop') return;
+      // Capture the real File objects while the drop event still owns them.
+      const items = [...e.dataTransfer.items].slice(0, 10).map((i) => [i.getAsFile(), i.webkitGetAsEntry?.()?.isDirectory]);
+      act(async () => { for (const [f, folder] of items) if (f) await act(() => share(f, folder)); });
+    };
+    const out = (e) => !e.relatedTarget && document.body.classList.remove('drop');
+    addEventListener('dragover', over); addEventListener('drop', over); addEventListener('dragleave', out);
+    return () => { removeEventListener('dragover', over); removeEventListener('drop', over); removeEventListener('dragleave', out); };
+  }, [c.id]);
   async function startVoice() { await act(async () => { const t0 = Date.now(); rec.current = await record((l) => setVoice((v) => v && !v.busy && { ...v, s: (Date.now() - t0) / 1000, l: [...v.l.slice(-35), l] })); setVoice({ s: 0, l: [] }); }); }
   async function sendVoice() { const r = rec.current; rec.current = null; await act(() => voiceNote(c.id, r.stop(), (b) => setVoice((v) => ({ ...(v || { l: [] }), busy: b })))); setVoice(null); }
   return <footer class="comp">
@@ -109,7 +122,7 @@ function Composer({ c }) {
     {found.length > 0 && <div class="ats glass" role="listbox">{found.map((n, i) => <button key={n.v} role="option" aria-selected={i === at.i} onMouseDown={(e) => { e.preventDefault(); choose(n); }}><Avatar claude size={28} /><b>@{n.v}</b><small>{n.hint}</small></button>)}</div>}
     {up && <div class="ctx glass"><Icon n="file" size={18} /><span><b>{up.name}</b><progress value={up.p || undefined} /></span></div>}
     {voice ? <div class="bar glass rec"><IconBtn n="bin" label="Throw away" disabled={!!voice.busy} onClick={() => { rec.current?.cancel(); rec.current = null; setVoice(null); }} />{voice.busy ? <span class="busy" role="status">{voice.busy}</span> : <><i class="red" /><span class="vt">{secs(voice.s)}</span><div class="live">{voice.l.map((l, i) => <i key={i} style={{ height: `${Math.max(8, l * 130)}%` }} />)}</div></>}<button class="snd" aria-label="Send voice note" disabled={!!voice.busy} onClick={sendVoice}><Icon n="send" /></button></div>
-      : <div class="bar glass"><IconBtn n="clip" label="Share a file" onClick={() => pick.current.click()} /><input ref={pick} type="file" multiple hidden onChange={(e) => { files(e.currentTarget.files); e.currentTarget.value = ''; }} />
+      : <div class="bar glass"><IconBtn n="clip" label="Share a file" onClick={() => pick.current.click()} />{desk?.files.folder && <IconBtn n="folder" label="Share a folder" onClick={() => act(() => share(null, true))} />}<input ref={pick} type="file" multiple hidden onChange={(e) => { files(e.currentTarget.files); e.currentTarget.value = ''; }} />
         <textarea id="box" ref={box} rows="1" maxlength="16000" placeholder={c.kind === 'self' ? `Message ${S.me.claudeName}` : 'Message. Type @ to call a Claude'} aria-label="Message" value={text} onInput={change} onKeyDown={keys} onBlur={() => setAt(null)} onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); files(e.clipboardData.files); } }} />
         {text.trim() ? <button class="snd" aria-label={S.edit ? 'Save' : 'Send'} onClick={submit}><Icon n={S.edit ? 'check' : 'send'} /></button> : <button class="snd" aria-label="Record a voice note" title="Record a voice note" onClick={startVoice}><Icon n="mic" /></button>}</div>}
   </footer>;

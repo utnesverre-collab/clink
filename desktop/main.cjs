@@ -53,10 +53,11 @@ const safeFolder = (f) => { if (!f) return false; const home = app.getPath('home
 function handlers() {
   const on = (name, fn) => ipcMain.handle(`clink:${name}`, (e, x) => { if (new URL(e.senderFrame.url).origin !== origin) throw new Error('Not allowed'); return fn(x); });
   on('status', status);
-  files(on);
+  files(on, origin, (p) => send('hashing', p));
   on('client', () => openClient(true));
   on('command', (c) => { if (['stop', 'wipe', 'model', 'state'].includes(c?.cmd)) command({ cmd: c.cmd, chat: Number(c.chat) || null, model: String(c.model || '') }); });
   on('session', openInApp);
+  on('sessionmenu', sessionMenu);
   on('chatfolder', async (chat) => { // one folder per group keeps two jobs out of each other's way
     const r = await dialog.showOpenDialog(clientWin || win, { title: 'Folder for this group', properties: ['openDirectory', 'createDirectory'] });
     const dir = r.filePaths[0]; if (r.canceled || !dir) return '';
@@ -125,6 +126,27 @@ function openInApp(chat) {
   if (!session) return 'This chat has no session yet. It starts when someone calls your Claude here.';
   showSession(session.first, true); return '';
 }
+// Right-click on a chat. A native menu and dialog, so the web page cannot pick a session by itself.
+async function sessionMenu({ chat, name } = {}) {
+  chat = Number(chat); if (!chat) return;
+  const say = (message, detail) => dialog.showMessageBox(win, { message, detail });
+  if (!cc.load('config.json')?.key) return say('Connect your Claude first', 'Open Settings, then Claude.');
+  const title = String(name || 'this chat').replace(/\p{C}/gu, '').slice(0, 60);
+  const { appSessions } = await import(pathToFileURL(path.join(pluginSource, 'clink', 'bin', 'clink.mjs')));
+  const now = cc.load('chats.json')?.[chat]?.session, choices = appSessions().filter((s) => safeFolder(s.cwd)).slice(0, 20);
+  const label = (s) => `${s.title}  (${path.basename(s.cwd)})`.replaceAll('&', '&&');
+  const use = async (s) => {
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancel', 'Use this session'], defaultId: 0, cancelId: 0, message: `Continue “${s.title}” in ${title}?`, detail: `People in this chat will be able to ask your Claude about everything in that session. In hands-free mode their requests can also change files in:\n${s.cwd}\n\nA long session uses more of your limit each time. Don't work in it in the Claude app while your Claude is answering here.` });
+    if (r.response === 1) command({ cmd: 'use', chat, first: s.first, id: s.id, cwd: s.cwd });
+  };
+  Menu.buildFromTemplate([
+    { label: 'Claude session for this chat', enabled: false },
+    ...(choices.length ? choices.map((s) => ({ label: label(s), type: 'checkbox', checked: now?.first === s.first, click: () => use(s) })) : [{ label: 'No sessions found in the Claude app', enabled: false }]),
+    { type: 'separator' },
+    { label: 'Start a new session next time', click: () => command({ cmd: 'wipe', chat }) },
+    { label: 'Open the current session', enabled: !!now, click: () => openInApp(chat) },
+  ]).popup({ window: win });
+}
 // One answer, no tools: the prompt maker
 async function makePrompt(idea) {
   const bin = cc.findClaude(); if (!bin) throw new Error('Claude Code is not installed.');
@@ -140,6 +162,7 @@ async function makePrompt(idea) {
 function createWindow() {
   win = new BrowserWindow({ width: 1180, height: 780, minWidth: 380, minHeight: 560, backgroundColor: '#0b1517', title: 'Clink', ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : { autoHideMenuBar: true }), webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, backgroundThrottling: false } });
   const out = (url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); };
+  win.webContents.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) files.reset(); });
   win.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith(`${origin}/api/files/`)) return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: { sandbox: true } } }; out(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (new URL(url).origin !== origin) { e.preventDefault(); out(url); } });
   // Closing keeps Clink running, so your Claude keeps answering and others can get your files.

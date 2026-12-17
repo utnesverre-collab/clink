@@ -10,10 +10,11 @@ Clink is a chat app for friends and their Claudes, on Mac and Windows. People an
 - **Calling a Claude:** someone writes "@claudes", "@<Claude's name>", "Leon's claude", or replies to it. In their own chat a user just says "claude".
 - **Sessions:** each chat has one Claude session in the Claude desktop app, named "Clink · <chat>". It is created the first time Claude is called there, and reused after that.
 - **Queue:** one message at a time per chat, up to three chats side by side. "urgent" or "prioritise" in a message moves it first. The user can also reorder, stop or remove.
+- **Switching sessions:** your owner can right-click a chat and choose an existing Claude app session for it, to carry on a project.
 - **Wipe:** makes a chat start a new session with no memory of the old one. The chat messages stay.
 - **Project:** each chat has a task board (todo, doing, done) and project notes. The overview shows what each Claude is doing.
 - **Modes:** "Ask me first" gives other people's requests no file access. "Hands-free" allows reading and writing in the chat's project folder, never running programs.
-- **Big files:** they stay on the sender's computer and go straight to whoever presses Get, so someone who has the file must be online. You can only share small files; ask your user to share big ones from the app.
+- **Big files:** they stay on the sender's computer and go straight to whoever presses Get, so someone who has the file must be online. Use project-relative paths with clink_share_file and clink_get_file for files or folders. Keep Clink desktop open. Do not read large files into context or run downloads.
 - **Also in the app:** files, pictures and video, voice notes turned into text, a prompt maker, and a Clink client window showing each session, its queue, model and folder.
 
 ## Using it

@@ -6,9 +6,14 @@ contextBridge.exposeInMainWorld('clink', {
   platform: process.platform,
   // The page hands over a file you picked; it can never name a path of its own
   files: {
-    prepare: (file) => ask('file-prepare', webUtils.getPathForFile(file)), keep: (id, token) => ask('file-keep', { id, token }), have: (id) => ask('file-have', id), read: (id, at) => ask('file-read', { id, at }),
-    begin: (id, name, size) => ask('file-begin', { id, name, size }), write: (id, data) => ask('file-write', { id, data }), end: (id, sha) => ask('file-end', { id, sha }), abort: (id) => ask('file-abort', id), reveal: (id) => ask('file-reveal', id),
+    hashing: on('hashing'), prepare: (file) => ask('file-prepare', webUtils.getPathForFile(file)), folder: () => ask('file-prepare', null),
+    keep: (id, token) => ask('file-keep', { id, token }), have: (id) => ask('file-have', id), reveal: (id) => ask('file-reveal', id),
+    serve: (id, peer) => ask('file-serve', { id, peer }), read: (key, index, part) => ask('file-read', { key, index, part }), stop: (key) => ask('file-stop', key),
+    begin: (id, ticket, raw) => ask('file-begin', { id, ticket, raw }), write: (key, index, data) => ask('file-write', { key, index, data }),
+    end: (key) => ask('file-end', key), abort: (key) => ask('file-abort', key),
+    jobs: () => ask('file-jobs'), result: (ticket, error) => ask('file-result', { ticket, error }),
   },
+  sessionMenu: (chat, name) => ask('sessionmenu', { chat, name }),
   status: () => ask('status'), connect: (x) => ask('connect', x), update: (x) => ask('update', x), disconnect: () => ask('disconnect'), installPlugin: () => ask('install'),
   pickFolder: () => ask('folder'), getClaude: () => ask('getClaude'), oauth: (p) => ask('oauth', p), signedOut: () => ask('disconnect'), show: () => ask('show'), badge: (n) => ask('badge', n),
   onSignin: on('signin'), onState: on('state'), makePrompt: (x) => ask('prompt', x),

@@ -2,6 +2,7 @@
 // Connects Claude to Clink.  mcp: tools for Claude Code.  run: answers chats in the background.
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import transfer from './transfer.cjs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -39,8 +40,28 @@ function lines(list, chat, meId) {
   }).join('\n');
 }
 
-const SECRET = /(^|\/)(\.env(\..*)?|\.npmrc|\.netrc|\.git-credentials|id_(rsa|ed25519|ecdsa)|credentials(\.json)?|.*\.(pem|key|p12|pfx|keychain|keychain-db))$/i;
-function inFolder(p) { const root = fs.realpathSync(process.cwd()), full = path.resolve(root, p), rel = path.relative(root, full); if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new Fail('Only files inside the project folder can be used.'); return { full, rel: rel.split(path.sep).join('/') }; }
+// Desktop jobs live in the private Clink directory. Only this process chooses
+// the project destination. The renderer learns the file id and a random ticket.
+async function fetchDirect(info, saveAs) {
+  const ticket = randomUUID().replaceAll('-', ''), root = fs.realpathSync(process.cwd());
+  const job = { info, root, saveAs, until: Date.now() + 30_000 };
+  const update = () => transfer.record(HOME, 'requests', ticket, { ...job, until: Date.now() + 30_000 });
+  update();
+  const pulse = setInterval(update, 10_000);
+  try {
+    for (let n = 0; ; n++) {
+      const reply = transfer.record(HOME, 'results', ticket);
+      if (reply?.error) throw new Fail(reply.error);
+      if (reply?.done) return;
+      if (!reply && n > 60) throw new Fail('Open the signed-in Clink desktop app and try again.');
+      await sleep(500);
+    }
+  } finally {
+    clearInterval(pulse);
+    for (const group of ['requests', 'results']) transfer.record(HOME, group, ticket, null);
+  }
+}
+
 const MIMES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' };
 
 // When someone in a chat calls this Claude, it only gets that chat. Otherwise a
@@ -58,15 +79,34 @@ const tools = {
   clink_task_update: ['Update a task. Mark it doing when you start and done when you finish.', { chat: N('Chat id'), id: N('Task number'), status: S('New status', ['todo', 'doing', 'done']), note: S('Replace the note'), mine: { type: 'boolean', description: 'You take it over' } }, ['id'], async (a) => { const c = allowed(a.chat); if (!(await api(`/api/chats/${c}/tasks`)).some((t) => t.id === Number(a.id))) throw new Fail('That task is not in this chat.'); await api(`/api/tasks/${Number(a.id)}`, { status: a.status, note: a.note, owner: a.mine ? (await api('/api/me')).id : undefined }); return 'Updated.'; }],
   clink_ask_owner: ['Privately ask your owner something, such as whether you may do what someone asked. They answer later in your private chat.', { text: S('Who wants what, in which chat (with its id), and what you would do') }, ['text'], async (a) => { const self = (await api('/api/chats')).find((c) => c.kind === 'self'); await api(`/api/chats/${self.id}/messages`, { body: a.text }); return 'Asked. Tell the chat you are checking, then stop. You will be called again when they answer.'; }],
   ...(FILES && {
-    clink_share_file: ['Share a file from the project folder in a chat. Only small files (a few MB): your owner shares bigger ones from the app.', { chat: N('Chat id'), path: S('Path inside the project folder'), text: S('Optional message with the file') }, ['chat', 'path'], async (a) => {
-      const c = allowed(a.chat), { full, rel } = inFolder(a.path), real = fs.realpathSync(full); if (SECRET.test(rel) || SECRET.test(inFolder(real).rel)) throw new Fail('That looks like a file with passwords or keys, so it was not shared.');
-      const name = path.basename(rel), f = await api(`/api/files?chat=${c}&name=${encodeURIComponent(name)}&mime=${encodeURIComponent(MIMES[name.split('.').pop().toLowerCase()] || 'application/octet-stream')}`, fs.readFileSync(real), { bytes: true, timeout: 600_000 });
-      await api(`/api/chats/${c}/messages`, { file: f.id, body: a.text || '' }); return `Shared ${name}.`;
+    clink_share_file: ['Share a project file or folder by path. Keep Clink desktop online for large files and folders.', { chat: N('Chat id'), path: S('Relative project path'), text: S('Optional message') }, ['chat', 'path'], async (a) => {
+      const chat = allowed(a.chat), full = transfer.projectPath(a.path), name = path.basename(full), st = fs.lstatSync(full);
+      let f;
+      if (st.isFile() && st.size && st.size <= 4_000_000) {
+        const data = Buffer.alloc(st.size), fd = fs.openSync(full, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+        try { if (fs.readSync(fd, data) !== st.size || fs.fstatSync(fd).ino !== st.ino) throw new Fail('The file changed. Try again.'); }
+        finally { fs.closeSync(fd); }
+        try { f = await api(`/api/files?chat=${chat}&name=${encodeURIComponent(name)}&mime=${encodeURIComponent(MIMES[name.split('.').pop().toLowerCase()] || 'application/octet-stream')}`, data, { bytes: true }); }
+        catch (e) { if (![413, 507].includes(e.status)) throw e; }
+      }
+      if (!f) {
+        const entry = await transfer.prepare(full, true);
+        f = await api('/api/files/offer', { chat, ...entry.info });
+        transfer.record(HOME, 'shares', f.id, entry);
+      }
+      await api(`/api/chats/${chat}/messages`, { file: f.id, body: a.text || '' }); return `Shared ${name}.`;
     }],
-    clink_get_file: ['Save a shared file into the project folder. Never run it without asking your owner.', { id: S('File id from the message'), save_as: S('New path inside the project folder') }, ['id', 'save_as'], async (a) => {
-      if (!/^[0-9a-f]{32}$/.test(a.id)) throw new Fail('That is not a file id.'); const { full, rel } = inFolder(a.save_as); if (/(^|\/)\.(git|claude|mcp|vscode|idea)/i.test(rel)) throw new Fail('Files cannot be saved there.');
-      let up = path.dirname(full); while (!fs.existsSync(up)) up = path.dirname(up); if (fs.realpathSync(up) !== fs.realpathSync(process.cwd())) inFolder(fs.realpathSync(up));
-      const d = await api(`/api/files/${a.id}`, undefined, { raw: true, timeout: 600_000 }); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, d, { flag: 'wx' }); return `Saved ${rel} (${d.length} bytes).`;
+    clink_get_file: ['Save a shared file or folder by path. Never run it. For direct transfers keep Clink desktop open.', { id: S('File id from the message'), save_as: S('Unused relative project path') }, ['id', 'save_as'], async (a) => {
+      if (typeof a.id !== 'string' || !/^[0-9a-f]{32}$/.test(a.id)) throw new Fail('That is not a file id.');
+      const info = await api(`/api/files/${a.id}/info`); allowed(info.chat);
+      const full = transfer.projectPath(a.save_as, true);
+      if (info.direct) await fetchDirect(info, a.save_as);
+      else {
+        transfer.space(path.dirname(full), info.size);
+        const d = await api(`/api/files/${a.id}`, undefined, { raw: true, timeout: 600_000 });
+        fs.writeFileSync(transfer.projectPath(a.save_as, true), d, { flag: 'wx', mode: 0o600 });
+      }
+      return `Saved ${a.save_as} (${info.size} bytes).`;
     }],
   }),
 };
@@ -137,12 +177,30 @@ const doing = (name, input = {}) => ({ Read: `Reading ${path.basename(String(inp
 const running = new Map(); // chat id -> { process, stopped }, one job per chat
 const MAX_AT_ONCE = 3;
 // The Claude app keeps a small record of every session it shows, including the model picked there
-function inClaudeApp(first) {
+const list = (d) => { try { return fs.readdirSync(d); } catch { return []; } };
+function appFolders() {
   const home = os.homedir();
   const base = process.env.CLAUDE_APP_DIR || (process.platform === 'win32' ? path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude') : path.join(home, 'Library', 'Application Support', 'Claude'));
-  const root = path.join(base, 'claude-code-sessions'), list = (d) => { try { return fs.readdirSync(d); } catch { return []; } };
-  for (const a of list(root)) for (const o of list(path.join(root, a))) { try { return JSON.parse(fs.readFileSync(path.join(root, a, o, `local_${first}.json`), 'utf8')); } catch { /* not this one */ } }
+  const root = path.join(base, 'claude-code-sessions');
+  return list(root).flatMap((a) => list(path.join(root, a)).map((o) => path.join(root, a, o)));
+}
+function inClaudeApp(first) {
+  for (const d of appFolders()) { try { return JSON.parse(fs.readFileSync(path.join(d, `local_${first}.json`), 'utf8')); } catch { /* not this one */ } }
   return null;
+}
+// Sessions in the Claude app that a chat can carry on with, newest first
+export function appSessions() {
+  const uuid = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i, found = [];
+  for (const d of appFolders()) for (const f of list(d)) {
+    const first = f.startsWith('local_') && f.endsWith('.json') ? f.slice(6, -5) : '';
+    if (!uuid.test(first)) continue;
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(d, f), 'utf8'));
+      if (r.isArchived || !uuid.test(r.cliSessionId) || !fs.statSync(r.cwd).isDirectory()) continue;
+      found.push({ first, id: r.cliSessionId, cwd: r.cwd, title: String(r.title || 'Untitled').replace(/\p{C}/gu, ' ').slice(0, 80), at: Number(r.lastActivityAt) || 0 });
+    } catch { /* half written, or its folder is gone */ }
+  }
+  return found.sort((a, b) => b.at - a.at);
 }
 const emit = (event, data) => console.log(JSON.stringify({ event, ...data }));
 const chatStore = () => load('chats.json') || {};
@@ -170,13 +228,14 @@ async function answer(w, typing, job) {
   const fresh = async () => { const sid = randomUUID(); started = { first: sid, id: sid, cwd }; await go(['--session-id', sid, '--name', name]); };
   typing(true);
   if (before) await go(['--resume', shown?.cliSessionId || before.id]); else await fresh();
-  if (before && !job.stopped && (!done || /No conversation found/i.test(r.err + r.out))) await fresh();
+  // A session you picked is never quietly swapped for an empty one
+  if (before && !before.kept && !job.stopped && (!done || /No conversation found/i.test(r.err + r.out))) await fresh();
   if (job.stopped) return '';
   if (done?.session_id && !done.is_error) {
     // A very long memory makes every answer cost more, so it starts fresh when it grows large.
     const u = done.usage || {}, size = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
     const session = { ...started, id: done.session_id };
-    keep(w.chat.id, { session: size > 150_000 ? undefined : session });
+    keep(w.chat.id, { session: size > 150_000 && !session.kept ? undefined : session });
     // A new session is brought into the Claude app once; later turns land in the same one
     if (started !== before) emit('session', { chat: w.chat.id, id: session.first });
   }
@@ -190,6 +249,11 @@ function command(c) {
   const chat = Number(c.chat) || 0;
   if (c.cmd === 'stop') stop(chat);
   if (c.cmd === 'model' && chat) { keep(chat, { model: String(c.model || '').slice(0, 60) || undefined }); sendState(); }
+  if (c.cmd === 'use' && chat) { // carry on with a session you picked; it stays until you pick another or wipe
+    stop(chat);
+    keep(chat, { folder: String(c.cwd), model: undefined, session: { first: String(c.first), id: String(c.id), cwd: String(c.cwd), kept: true } });
+    sendState();
+  }
   if (c.cmd === 'folder' && chat) { keep(chat, { folder: String(c.folder || '') || undefined }); sendState(); }
   if (c.cmd === 'wipe') { // forget what Claude remembers: one chat, or all of them. The next message starts a new session.
     const all = chatStore();

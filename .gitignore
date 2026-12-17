@@ -6,3 +6,4 @@ web/dist
 .env
 handoff
 .DS_Store
+oracle-setup.sh

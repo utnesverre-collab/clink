@@ -100,6 +100,28 @@ test('live messages, only to members', async () => {
   await anna.api(`/api/chats/${dm}/messages`, { body: 'live!' }); await new Promise((r) => setTimeout(r, 300));
   assert.ok(l.got.some((x) => x.t === 'msg' && x.m.body === 'live!')); assert.ok(!e.got.some((x) => x.t === 'msg')); l.close(); e.close();
 });
+test('direct offers and introductions require chat access, including Claude metadata requests', async (t) => {
+  const meta = { chat: dm, name: 'folder', size: 80e9, sha: 'a'.repeat(64) };
+  const f = await anna.claude('/api/files/offer', meta);
+  assert.equal(f.s, 200);
+  const file = f.j.id;
+  assert.equal((await anna.claude(`/api/chats/${dm}/messages`, { file })).s, 200);
+  assert.equal((await leon.claude(`/api/files/${file}/info`)).j.size, meta.size);
+  assert.equal((await eve.claude(`/api/files/${file}/info`)).s, 404);
+  assert.equal((await anna.api(`/api/files/${file}/info?peer=${eve.id}`)).s, 404);
+  assert.equal((await anna.api(`/api/files/${file}/info?peer=${leon.id}`)).s, 200);
+  const open = (u) => new Promise((resolve, reject) => {
+    const w = new WebSocket(s.url.replace('http', 'ws') + '/ws', { headers: { cookie: u.cookie, origin: s.url } });
+    t.after(() => w.terminate()); w.on('error', reject);
+    w.once('message', () => resolve(w));
+  });
+  const [owner, member, outsider] = await Promise.all([anna, leon, eve].map(open));
+  const got = [];
+  owner.on('message', (d) => { const e = JSON.parse(d); if (e.t === 'p2p') got.push(e.from); });
+  for (const w of [outsider, member]) w.send(JSON.stringify({ t: 'p2p', to: anna.id, file, data: { v: 2, want: 1, conn: 'test' } }));
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual(got, [leon.id]);
+});
 test('blocking stops messages', async () => { await leon.api('/api/friends/answer', { id: anna.id, action: 'block' }); assert.equal((await anna.api(`/api/chats/${dm}/messages`, { body: 'x' })).s, 403); assert.ok((await anna.api('/api/friends', { code: leon.code })).j.sent); assert.ok(!(await leon.api('/api/boot')).j.friends.some((f) => f.status === 'pending')); });
 test('sign-in with another service, in the browser and from the desktop app', async () => {
   const p = providers.google, real = globalThis.fetch; p.id = 'id'; p.secret = 'sec';

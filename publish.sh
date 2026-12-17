@@ -22,9 +22,9 @@ git -c user.name="$OWNER" -c user.email="$GHID+$OWNER@users.noreply.github.com" 
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" || echo "Nothing new to commit."
 if git remote get-url origin >/dev/null 2>&1; then git push -u origin HEAD
-else gh repo create "$REPO" --public --source . --remote origin --push --description "Group chat and calls for friends and their Claudes. Mac and Windows."; fi
+else gh repo create "$REPO" --public --source . --remote origin --push --description "Group chat for friends and their Claudes, with big file and folder sharing. Mac and Windows."; fi
 VERSION=v$(node -p 'require("./package.json").version')
 FILES=(release/Clink-Mac.dmg release/Clink-Windows-Setup.exe)
 if gh release view "$VERSION" >/dev/null 2>&1; then gh release upload "$VERSION" "${FILES[@]}" --clobber
-else gh release create "$VERSION" "${FILES[@]}" --title "Clink $VERSION" --notes "Download the file for your computer. See the front page for first-time steps."; fi
+else gh release create "$VERSION" "${FILES[@]}" --title "Clink $VERSION" --notes "Download the file for your computer. See the front page for first-time steps. To chat with friends on other computers, a server must be set up first (see Put it online)."; fi
 echo "Done: https://github.com/$OWNER/$REPO"

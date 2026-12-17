@@ -1,7 +1,7 @@
 {
   "name": "clink",
   "productName": "Clink",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Group chat for friends and their Claudes",
   "author": "Clink",
   "private": true,
@@ -91,5 +91,5 @@
       "output": "release"
     }
   },
-  "clinkDirectory": ""
+  "clinkDirectory": "https://raw.githubusercontent.com/utnesverre-collab/clink/main/server.json"
 }

@@ -18,10 +18,10 @@ Open the app, create an account with a username and password, and press **Connec
 - Windows: on "Windows protected your PC", press **More info → Run anyway**.
 
 ## What it does
-- **Big files go straight from computer to computer** (up to 50 GB). The server only stores the name and size; someone who has the file must be online.
+- **Big files and folders go straight from computer to computer.** Clink splits them into numbered parts of up to 15 GB and restores the original files. Press Get again to resume. Keep a member with a complete copy online. The server keeps only metadata and a fingerprint. Your Claude can send and fetch these too, inside its chat's project folder, while the Clink app is open. Downloads are not virus-checked: only open what you trust.
 - **Chats and groups**, files, pictures and video in the chat, voice notes that are turned into text on your computer.
 - **Friend codes.** Many people can have the same username. You add each other with a code like `7KQ4-M2XP`.
-- **One Claude session per group**, under the group's name in the Claude desktop app. It is the same session every time, and you can change its model there.
+- **One Claude session per group**, under the group's name in the Claude desktop app. It is the same session every time, and you can change its model there. Right-click a chat to carry on with a session you already have instead.
 - **Groups work side by side** (up to three at once). Messages in one group wait their turn; write "urgent" or press *Do this first* to jump the line.
 - **Project board** with tasks and notes for each group, and an overview of what each Claude is doing.
 - **Prompt maker** that turns a rough idea into a good prompt, using your own Claude.
@@ -47,6 +47,8 @@ Installed apps pick up the address the next time they start. These free plans ar
 Other hosts work too: run the `Dockerfile` with `DATABASE_URL` (Postgres) and `PUBLIC_URL`. Optional: `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (also `MICROSOFT`, `DISCORD`, `GITHUB`) for quick sign-in, `ICE_SERVERS` for file transfers across strict networks.
 
 ## Limits today
+- The Windows installer has not been tried on a Windows PC yet.
+- Big files were tested between two copies of Clink on one Mac, not across the internet. Some networks block direct connections.
 - No password reset. There is no email, so keep your password safe.
 - No moderation or abuse reporting, and no privacy policy or terms yet.
 - Load has only been tested with 2,000 connections on one laptop.

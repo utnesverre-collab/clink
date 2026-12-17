@@ -1,71 +1,112 @@
-// Big files travel from one member's computer to another's. The server only passes
-// the two introductions and never sees the file.
 import { S, set, api, hooks, desk } from './store.js';
+import { pull, serve } from './wire.js';
 
-export const transfers = {}; // file id -> { have } or { busy, p, note } or { error }
-const links = new Map(); // one per transfer under way
+export const transfers = Object.create(null);
+const links = new Map(), files = desk?.files;
 const note = (id, x) => { transfers[id] = x; set({}); };
-const signal = (file, to, data) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify({ t: 'p2p', file, to, data }));
-const gathered = (pc) => new Promise((ok) => { if (pc.iceGatheringState === 'complete') return ok(); const t = setTimeout(ok, 2500); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); ok(); } }); });
+const message = (e) => String(e.message || e).replace(/^.*Error: /, '');
+const signal = (file, to, data) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify({ t: 'p2p', file, to, data: { ...data, v: 2 } }));
+const gathered = (pc) => new Promise((ok) => { if (pc.iceGatheringState === 'complete') return ok(); const t = setTimeout(ok, 3000); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); ok(); } }); });
 
 export async function offerFile(chat, file) {
-  const info = await desk.files.prepare(file);
-  const r = await api('/api/files/offer', { chat, name: file.name, mime: file.type || 'application/octet-stream', size: info.size, sha: info.sha });
-  await desk.files.keep(r.id, info.token); note(r.id, { have: true });
+  if (!files?.serve) throw new Error('Update the Clink desktop app to share large files.');
+  const info = await (file ? files.prepare(file) : files.folder());
+  if (!info) return;
+  const { token, ...meta } = info, r = await api('/api/files/offer', { chat, ...meta });
+  await files.keep(r.id, token); note(r.id, { have: true });
   await api(`/api/chats/${chat}/messages`, { file: r.id });
 }
-export async function check(id) { if (desk && !transfers[id]) { transfers[id] = {}; if (await desk.files.have(id)) note(id, { have: true }); } }
-
-function close(conn) { const l = links.get(conn); if (!l) return; links.delete(conn); clearTimeout(l.timer); l.pc?.close(); }
-function fail(conn, why) { const l = links.get(conn); if (!l) return; close(conn); if (l.get) { desk.files.abort(l.file.id); note(l.file.id, { error: why }); } }
-const wait = (conn, ms, why) => { const l = links.get(conn); if (!l) return; clearTimeout(l.timer); l.timer = setTimeout(() => fail(conn, why), ms); };
-
-export function getFile(file) {
-  if (transfers[file.id]?.busy) return;
-  const conn = crypto.randomUUID(); links.set(conn, { file, get: true });
-  note(file.id, { busy: true, p: 0, note: 'Looking for someone who has it…' });
-  wait(conn, 10_000, 'Nobody who has this file is online right now.');
-  signal(file.id, 0, { conn, want: 1 });
+export async function check(id) {
+  if (!files || transfers[id]) return;
+  const t = transfers[id] = {};
+  if (await files.have(id) && transfers[id] === t) note(id, { have: true });
 }
 
-async function receive(conn, l) {
-  const { file } = l, dc = l.pc.createDataChannel('file'); dc.binaryType = 'arraybuffer';
-  await desk.files.begin(file.id, file.name, file.size);
-  let got = 0, shown = 0, queue = Promise.resolve();
-  dc.onmessage = ({ data }) => {
-    wait(conn, 30_000, 'The transfer stopped. Try again.');
-    if (data === 'end') { queue = queue.then(() => desk.files.end(file.id, file.sha)).then(() => { close(conn); note(file.id, { have: true }); }, (e) => fail(conn, e.message.replace(/^.*Error: /, ''))); return; }
-    got += data.byteLength;
-    queue = queue.then(() => desk.files.write(file.id, new Uint8Array(data))); queue.catch((e) => { console.warn('file:', e.message); fail(conn, `Could not save the file (${String(e.message).replace(/^.*Error: /, '').slice(0, 80)}). Press Get to try again.`); });
-    if (got - shown > file.size / 100) { shown = got; note(file.id, { busy: true, p: got / file.size }); }
-  };
+function close(l, error) {
+  if (links.get(l.conn) !== l) return;
+  links.delete(l.conn); clearTimeout(l.timer); l.pc?.close();
+  if (l.key) files.stop(l.key);
+  if (!l.get) return;
+  if (l.writer) files.abort(l.writer);
+  if (error && l.ticket) files.result(l.ticket, message(error)).catch(() => {});
+  note(l.id, error ? { error: message(error) } : { have: true });
 }
-async function deliver(dc, id, size) {
-  dc.bufferedAmountLowThreshold = 1 << 20;
-  for (let at = 0; at < size && dc.readyState === 'open';) {
-    const chunk = await desk.files.read(id, at); if (!chunk.length) break;
-    dc.send(chunk); at += chunk.length;
-    if (dc.bufferedAmount > 4 << 20) await new Promise((ok) => { dc.onbufferedamountlow = ok; dc.onclose = ok; });
-  }
-  if (dc.readyState === 'open') dc.send('end');
+function wait(l, ms, why) {
+  clearTimeout(l.timer); l.timer = setTimeout(() => close(l, why), ms);
+}
+async function download(l, read) {
+  const { id, ticket, file, conn } = l;
+  clearTimeout(l.timer);
+  try {
+    const raw = await read({ index: -1, part: 0 });
+    note(id, { busy: true, note: 'Checking saved pieces…' });
+    const { key, next } = await files.begin(id, ticket, raw);
+    if (!links.has(conn)) return files.abort(key);
+    l.writer = key;
+    let n = next;
+    while (!n.done) {
+      if (!links.has(conn)) return;
+      note(id, { busy: true, p: n.saved / file.size, part: n.part });
+      const data = await read(n);
+      if (!links.has(conn)) return;
+      n = await files.write(key, n.index, data);
+    }
+    await files.end(key); l.writer = null; close(l);
+  } catch (e) { close(l, e); }
+}
+const local = (l) => ({ index, part }) => files.read(l.key, index, part);
+export async function getFile(file, ticket) {
+  const id = file.id;
+  if (!files?.serve) return note(id, { error: 'Update Clink to download this transfer.' });
+  if (transfers[id]?.busy) return;
+  const conn = crypto.randomUUID(), l = { conn, id, file, ticket, get: true };
+  links.set(conn, l);
+  note(id, { busy: true, note: 'Looking for someone who has it…' });
+  try {
+    if (ticket) {
+      await files.result(ticket);
+      if (await files.have(id)) { l.key = await files.serve(id); return download(l, local(l)); }
+    }
+    wait(l, 12_000, 'Nobody with this transfer is online. Ask a member to open the latest Clink app.');
+    signal(id, 0, { conn, want: 1 });
+  } catch (e) { close(l, e); }
 }
 
 hooks.p2p = async ({ from, file, data }) => {
-  if (!desk) return; const { conn } = data; let l = links.get(conn);
+  if (location.search.includes('client') || !files?.serve || data?.v !== 2 || typeof data.conn !== 'string' || from === S.me?.id) return;
+  const { conn } = data;
+  let l = links.get(conn);
+  if (l && (l.id !== file || (l.peer && l.peer !== from))) return;
   try {
-    if (data.want) { if (await desk.files.have(file)) signal(file, from, { conn, have: 1 }); return; }
-    if (data.have && l?.get && !l.pc) { // the first to answer sends it
-      l.pc = new RTCPeerConnection({ iceServers: S.ice }); wait(conn, 30_000, 'Could not connect to the other computer.');
-      await receive(conn, l); await l.pc.setLocalDescription(); await gathered(l.pc);
-      signal(file, from, { conn, sdp: l.pc.localDescription, size: l.file.size }); return;
+    if (data.want) { if (await files.have(file)) signal(file, from, { conn, have: 1 }); return; }
+    if (data.have && l?.get && !l.pc) {
+      l.peer = from;
+      const pc = l.pc = new RTCPeerConnection({ iceServers: S.ice }), dc = pc.createDataChannel('clink-v2');
+      wait(l, 35_000, 'Could not connect directly. Check both networks and try again.');
+      dc.onopen = () => download(l, pull(dc, (e) => close(l, e)));
+      await pc.setLocalDescription(); await gathered(pc);
+      if (links.has(conn)) signal(file, from, { conn, sdp: pc.localDescription });
+    } else if (data.sdp?.type === 'offer' && !l && links.size < 12) {
+      l = { conn, id: file, peer: from }; links.set(conn, l);
+      l.key = await files.serve(file, from);
+      const pc = l.pc = new RTCPeerConnection({ iceServers: S.ice });
+      const touch = () => wait(l, 15 * 60_000, 'The other computer stopped requesting pieces.');
+      touch();
+      pc.ondatachannel = ({ channel }) => {
+        if (l.channel || channel.label !== 'clink-v2') return channel.close();
+        l.channel = channel;
+        channel.addEventListener('close', () => close(l));
+        serve(channel, local(l), (e) => close(l, e), touch);
+      };
+      pc.onconnectionstatechange = () => { if (['failed', 'closed'].includes(pc.connectionState)) close(l); };
+      await pc.setRemoteDescription(data.sdp); await pc.setLocalDescription(); await gathered(pc);
+      signal(file, from, { conn, sdp: pc.localDescription });
+    } else if (data.sdp?.type === 'answer' && l?.get && l.peer === from && l.pc?.signalingState === 'have-local-offer') {
+      await l.pc.setRemoteDescription(data.sdp);
     }
-    if (data.sdp?.type === 'offer' && !l && (await desk.files.have(file))) {
-      l = { pc: new RTCPeerConnection({ iceServers: S.ice }) }; links.set(conn, l); wait(conn, 6 * 3600_000, '');
-      l.pc.ondatachannel = ({ channel }) => { channel.onopen = () => deliver(channel, file, data.size).catch(() => close(conn)); };
-      l.pc.onconnectionstatechange = () => { if (['failed', 'closed', 'disconnected'].includes(l.pc.connectionState)) close(conn); };
-      await l.pc.setRemoteDescription(data.sdp); await l.pc.setLocalDescription(); await gathered(l.pc);
-      signal(file, from, { conn, sdp: l.pc.localDescription }); return;
-    }
-    if (data.sdp?.type === 'answer' && l?.get) await l.pc.setRemoteDescription(data.sdp);
-  } catch (e) { fail(conn, 'Could not connect to the other computer.'); }
+  } catch (e) { if (l) close(l, 'Could not connect to the other computer. Press Get to retry.'); }
 };
+
+if (files?.jobs && !location.search.includes('client')) setInterval(async () => {
+  if (S.me && S.ws?.readyState === 1) for (const { file, ticket } of await files.jobs()) getFile(file, ticket);
+}, 1500);

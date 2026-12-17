@@ -144,8 +144,8 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
     const chat = (await core.member(me.user, j.chat)).chat_id, size = Number(j.size);
     const name = path.basename(String(j.name || '').replaceAll('\\', '/')).replace(/[\p{C}"]/gu, '').slice(0, 160);
     if (!name) throw new Fail(400, 'The file needs a name.');
-    if (!Number.isSafeInteger(size) || size < 1 || size > 50 * 1024 ** 3) throw new Fail(400, 'The limit for one file is 50 GB.');
-    if (!/^[0-9a-f]{64}$/.test(j.sha)) throw new Fail(400, 'Bad request');
+    if (!Number.isSafeInteger(size) || size < 0) throw new Fail(400, 'Invalid transfer size.');
+    if (typeof j.sha !== 'string' || !/^[0-9a-f]{64}$/.test(j.sha)) throw new Fail(400, 'Bad request');
     const mime = /^[\w.+-]+\/[\w.+-]+$/.test(j.mime) ? String(j.mime).toLowerCase() : 'application/octet-stream', fid = randomBytes(16).toString('hex');
     await q('insert into files(id, owner, chat_id, name, mime, size, sha, direct) values($1,$2,$3,$4,$5,$6,$7,true)', [fid, me.user, chat, name, mime, size, j.sha]);
     return { id: fid };
@@ -210,6 +210,15 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
     const m = p.match(/^\/api\/(chats|messages|files)\/([0-9a-f]+)(?:\/(\w+))?$/);
     if (m) {
       const [, what, oid, act] = m;
+      if (what === 'files' && act === 'info' && req.method === 'GET') {
+        const f = await one('select * from files where id = $1', [oid]);
+        if (!f?.chat_id || !(await core.canSeeFile(me.user, f))) throw new Fail(404, 'That file was not found.');
+        if (s.has('peer')) {
+          const peer = Number(s.get('peer'));
+          if (!Number.isSafeInteger(peer) || peer < 1 || !(await core.canSeeFile(peer, f))) throw new Fail(404, 'That member cannot access this file.');
+        }
+        return ok({ id: oid, chat: Number(f.chat_id), name: f.name, size: Number(f.size), direct: f.direct, sha: f.sha, mime: f.mime });
+      }
       if (what === 'files' && req.method === 'GET') return download(req, res, me, oid);
       if (what === 'messages' && req.method === 'POST') { sendLimit(me.user); return ok(await core.change(me, oid, await j())); }
       if (what === 'chats') switch (`${req.method} ${act || ''}`) {
@@ -229,6 +238,7 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
     switch (route) { // for people and Claudes
       case 'GET /api/chats': return ok(await core.chats(me.user));
       case 'GET /api/me': return ok(await core.me(me.user));
+      case 'POST /api/files/offer': sendLimit(me.user); return ok(await offer(me, await j()));
       case 'POST /api/files': sendLimit(me.user); return ok(await upload(req, me, url));
       case 'GET /api/claude/queue': return ok(await core.queue(me.user));
       case 'POST /api/claude/queue': { const b = await j(); return ok(await core.changeQueue(me.user, b.chat, b.action)); }
@@ -239,7 +249,6 @@ export async function startServer({ port = Number(process.env.PORT || 4800), hos
     if (!human) throw new Fail(403, 'Claudes cannot do this.');
     switch (route) {
       case 'GET /api/boot': return ok({ ...(await core.boot(me.user)), ice: ICE, maxFile: MAX_FILE });
-      case 'POST /api/files/offer': if (!human) break; sendLimit(me.user); return ok(await offer(me, await j()));
       case 'POST /api/me': return ok(await core.updateMe(me.user, await j()));
       case 'POST /api/password': {
         const b = await j(), u = await one('select pw from users where id = $1', [me.user]); loginLimit(`pw ${me.user}`);
