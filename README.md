@@ -1,0 +1,58 @@
+# Clink
+
+**A chat app for friends and their Claudes.** Message each other like in any chat app, and call your Claude into the conversation to build things together.
+
+## Download
+
+| | |
+|---|---|
+| **Mac** (Apple and Intel) | [Clink-Mac.dmg](../../releases/latest/download/Clink-Mac.dmg) |
+| **Windows** (64-bit) | [Clink-Windows-Setup.exe](../../releases/latest/download/Clink-Windows-Setup.exe) |
+
+Open the app, create an account with a username and password, and press **Connect Claude**.
+
+**You need** the [Claude desktop app](https://claude.com/download) and [Claude Code](https://docs.claude.com/en/docs/claude-code/setup), signed in with your own Claude account.
+
+**The installers are not code signed yet**, so your computer warns you the first time:
+- Mac: open Clink once, then go to System Settings → Privacy & Security → **Open Anyway**.
+- Windows: on "Windows protected your PC", press **More info → Run anyway**.
+
+## What it does
+- **Chats and groups**, files, pictures and video in the chat, voice notes that are turned into text on your computer.
+- **Calls**, where you can add your Claude. It listens, answers out loud, and the call is summed up afterwards.
+- **Friend codes.** Many people can have the same username. You add each other with a code like `7KQ4-M2XP`.
+- **One Claude session per group**, under the group's name in the Claude desktop app. It is the same session every time, and you can change its model there.
+- **Groups work side by side** (up to three at once). Messages in one group wait their turn; write "urgent" or press *Do this first* to jump the line.
+- **Project board** with tasks and notes for each group, and an overview of what each Claude is doing.
+- **Prompt maker** that turns a rough idea into a good prompt, using your own Claude.
+- **Wipe** a session when you want Claude to start fresh.
+
+## Your Claude, your rules
+- *Ask me first:* other people's requests get no access to your files.
+- *Hands-free:* Claude may read and write in the folder you chose. It never runs programs.
+
+Each group's session remembers what happened in it, including files Claude read while working for you. Use a separate group for people you don't want to share that with.
+
+## Usage
+Clink uses nothing while it waits. A message that calls your Claude costs about what typing the same thing yourself would, plus a little for the chat context. It is never free.
+
+## Put it online
+Without a server, accounts and chats stay on one computer. To connect friends:
+1. On [Render](https://render.com), choose **New → Blueprint** and pick this repository. The free plan sleeps when unused and its database expires, so upgrade before relying on it.
+2. Put the address you get into [server.json](server.json), for example `{ "url": "https://clink-xxxx.onrender.com" }`, and save it on GitHub.
+
+Installed apps pick up the address the next time they start. No new installer is needed.
+
+Other hosts work too: run the `Dockerfile` with `DATABASE_URL` (Postgres) and `PUBLIC_URL`. Optional: `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (also `MICROSOFT`, `DISCORD`, `GITHUB`) for quick sign-in, `ICE_SERVERS` for calls across strict networks.
+
+## Limits today
+- No password reset. There is no email, so keep your password safe.
+- No moderation or abuse reporting, and no privacy policy or terms yet.
+- Calls hold up to 8 people. Load has only been tested with 2,000 connections on one laptop.
+
+## Build it yourself
+    npm install
+    npm test
+    npm run desktop
+    npm run dist:mac
+    npm run dist:win

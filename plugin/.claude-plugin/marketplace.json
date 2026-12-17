@@ -1,0 +1,1 @@
+{"name":"clink","description":"Clink, group chat for friends and their Claudes.","owner":{"name":"Clink"},"plugins":[{"name":"clink","source":"./clink","description":"Lets Claude read and write in your Clink chats and share files there."}]}

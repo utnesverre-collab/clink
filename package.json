@@ -1,0 +1,95 @@
+{
+  "name": "clink",
+  "productName": "Clink",
+  "version": "0.2.0",
+  "description": "Group chat for friends and their Claudes",
+  "author": "Clink",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node server/index.js",
+    "dev": "node build.mjs && node server/index.js",
+    "test": "node --test test/",
+    "desktop": "node build.mjs && electron .",
+    "dist:mac": "node build.mjs && electron-builder --mac",
+    "dist:win": "node build.mjs && electron-builder --win"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "pg": "^8.23.1",
+    "ws": "^8.23.3"
+  },
+  "devDependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "electron": "^45.8.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "preact": "^11.3.0"
+  },
+  "clinkServer": "",
+  "build": {
+    "appId": "chat.clink.app",
+    "productName": "Clink",
+    "files": [
+      "desktop/**",
+      "server/**",
+      "web/dist/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "plugin",
+        "to": "plugin"
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/@electric-sql/**"
+    ],
+    "protocols": [
+      {
+        "name": "Clink",
+        "schemes": [
+          "clink"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.social-networking",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "identity": "-",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Clink uses the microphone for calls and voice notes."
+      },
+      "hardenedRuntime": false,
+      "artifactName": "Clink-Mac.${ext}"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Clink-Windows-Setup.${ext}"
+    },
+    "directories": {
+      "output": "release"
+    }
+  },
+  "clinkDirectory": ""
+}

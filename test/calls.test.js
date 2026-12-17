@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import WebSocket from 'ws';
+process.env.SIGNUPS_PER_HOUR = '100';
+const { startServer } = await import('../server/index.js');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clink-')), s = await startServer({ port: 0, data: dir });
+test.after(async () => { await s.close(); fs.rmSync(dir, { recursive: true }); });
+const call = (h) => async (p, b) => { const r = await fetch(s.url + p, { method: b === undefined ? 'GET' : 'POST', headers: { 'x-clink': '1', ...h }, body: b && JSON.stringify(b) }); return { s: r.status, j: await r.json(), h: r.headers }; };
+async function user(name) { const r = await call({})('/api/signup', { username: name, password: 'password123', name }); const cookie = r.h.get('set-cookie').split(';')[0], u = { cookie, api: call({ cookie }) }; const me = (await u.api('/api/me')).j; u.id = me.id; u.code = me.code; u.claude = call({ Authorization: 'Bearer ' + (await u.api('/api/claude/key', {})).j.key }); return u; }
+const [anna, leon, eve] = [await user('anna'), await user('leon'), await user('eve')];
+await anna.api('/api/friends', { code: leon.code }); await leon.api('/api/friends/answer', { id: anna.id, action: 'accept' });
+const dm = (await anna.api('/api/dm', { user: leon.id })).j.id;
+const open = (u) => new Promise((r) => { const w = new WebSocket(s.url.replace('http', 'ws') + '/ws', { headers: { cookie: u.cookie, origin: s.url } }); w.got = []; w.on('message', (d) => { const e = JSON.parse(d); w.got.push(e); if (e.t === 'hello') r(w); }); });
+const pause = () => new Promise((r) => setTimeout(r, 250));
+
+test('a call from start to summary', async () => {
+  assert.equal((await eve.api(`/api/chats/${dm}/call`, {})).s, 404);
+  const [a, l] = [await open(anna), await open(leon)];
+  const c = (await anna.api(`/api/chats/${dm}/call`, {})).j; assert.ok(c.id && c.started && c.ice.length);
+  await pause(); assert.ok(l.got.some((e) => e.t === 'call' && e.call.people.length === 1), 'the friend hears it ring');
+  assert.equal((await leon.api(`/api/chats/${dm}/call`, {})).j.id, c.id);
+  l.send(JSON.stringify({ t: 'signal', call: c.id, to: anna.id, data: { sdp: 'x'.repeat(20000) } })); await pause();
+  assert.equal(a.got.find((e) => e.t === 'signal')?.data.sdp.length, 20000);
+  assert.equal((await eve.api(`/api/calls/${c.id}/say`, { body: 'hi' })).s, 404);
+  assert.equal((await anna.api(`/api/calls/${c.id}/say`, { body: 'Claude, are you there?' })).j.woken, 0, 'no Claude added yet');
+  assert.equal((await leon.api(`/api/calls/${c.id}/claude`, { on: true })).s, 200);
+  assert.equal((await anna.api(`/api/calls/${c.id}/say`, { body: 'we should ship on friday' })).j.woken, 0);
+  assert.equal((await anna.api(`/api/calls/${c.id}/say`, { body: 'Hey cloud, what do you think?' })).j.woken, 1);
+  const w = (await leon.claude('/api/claude/next')).j; assert.equal(w.call, c.id); assert.equal(w.byOwner, false);
+  const said = (await leon.claude(`/api/chats/${dm}/messages`, { body: 'Friday works.', call: c.id })).j; await leon.claude('/api/claude/ack', { chat: dm, upto: w.upto });
+  assert.equal((await anna.api(`/api/chats/${dm}/messages`)).j.some((m) => m.id === said.id), false, 'spoken lines stay out of the chat');
+  await anna.api(`/api/calls/${c.id}/leave`, {}); await leon.api(`/api/calls/${c.id}/leave`, {});
+  const sum = (await leon.claude('/api/claude/next')).j; assert.equal(sum.summary, c.id); assert.ok(sum.messages.length >= 4);
+  await leon.claude(`/api/calls/${c.id}/summary`, { body: '**Call summary** Ship Friday.' });
+  const chat = (await anna.api(`/api/chats/${dm}/messages`)).j; assert.ok(chat.some((m) => m.type === 'summary' && /Friday/.test(m.body))); assert.ok(chat.some((m) => /Call ended/.test(m.body)));
+  assert.equal((await leon.claude('/api/claude/next')).j, null);
+  assert.ok((await anna.api(`/api/calls/${c.id}/transcript`)).j.length >= 4); assert.equal((await eve.api(`/api/calls/${c.id}/transcript`)).s, 404);
+  a.close(); l.close();
+});
